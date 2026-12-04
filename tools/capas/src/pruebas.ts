@@ -1,8 +1,11 @@
 import * as Effect from "effect/Effect";
 
+import { digitoDeControl } from "./icgc.ts";
+import { utmDeGeograficas } from "./utm.ts";
+
 /**
- * Ficheros de prueba con la forma de los de verdad: el GML de unidades administrativas del IGN y
- * el ZIP en que llega.
+ * Ficheros de prueba con la forma de los de verdad: el GML de unidades administrativas del IGN,
+ * el Shapefile de municipios del ICGC y el ZIP en que llega cada uno.
  */
 
 /** Un vértice en grados, longitud y latitud. */
@@ -73,14 +76,16 @@ const u16 = (valor: number) => [valor & 0xff, (valor >>> 8) & 0xff];
 const u32 = (valor: number) => [...u16(valor & 0xff_ff), ...u16(valor >>> 16)];
 
 /**
- * Un ZIP con estos ficheros comprimidos con deflate, sin CRC: el lector de Celda no lo mira.
+ * Un ZIP con estos ficheros, de texto o de bytes, comprimidos con deflate, sin CRC: el lector de
+ * Celda no lo mira.
  */
-export const zipDe = (ficheros: ReadonlyArray<readonly [string, string]>) =>
+export const zipDe = (ficheros: ReadonlyArray<readonly [string, string | Uint8Array]>) =>
   Effect.gen(function* () {
     const locales: Array<number> = [];
     const central: Array<number> = [];
     for (const [nombre, contenido] of ficheros) {
-      const datos = new TextEncoder().encode(contenido);
+      const datos =
+        contenido instanceof Uint8Array ? contenido.slice() : new TextEncoder().encode(contenido);
       const comprimidos = new Uint8Array(
         yield* Effect.promise(() =>
           new Response(
@@ -237,3 +242,179 @@ export const canalDePrueba = (derechos = "CC BY 4.0 ign.es") =>
 /** Un trozo del aviso legal del INE con su licencia. */
 export const AVISO_DE_PRUEBA =
   '<p>La licencia de uso de la información estadística de este sitio web es la <a href="https://creativecommons.org/licenses/by/4.0/deed.es">Creative Commons Reconocimiento 4.0</a> (CC BY 4.0).</p>';
+
+const u32be = (valor: number) => [...u32(valor)].toReversed();
+
+const f64 = (valor: number) => [...new Uint8Array(new Float64Array([valor]).buffer)];
+
+/**
+ * Un `.shp` de polígonos con estas formas, cada una con sus anillos y cada anillo con sus
+ * vértices, como los da quien lo escribe: sin cajas, que el lector de Celda no mira.
+ */
+export const shpDe = (
+  formas: ReadonlyArray<ReadonlyArray<ReadonlyArray<Vertice>>>,
+  tipo = 5,
+): Uint8Array<ArrayBuffer> => {
+  const registros = formas.flatMap((anillos, n) => {
+    const partes: Array<number> = [];
+    let puntos = 0;
+    for (const anillo of anillos) {
+      partes.push(puntos);
+      puntos += anillo.length;
+    }
+    const contenido = [
+      ...u32(tipo),
+      ...Array.from({ length: 32 }, () => 0),
+      ...u32(anillos.length),
+      ...u32(puntos),
+      ...partes.flatMap(u32),
+      ...anillos.flat().flatMap(([x, y]) => [...f64(x), ...f64(y)]),
+    ];
+    return [...u32be(n + 1), ...u32be(contenido.length / 2), ...contenido];
+  });
+  const cabecera = [
+    ...u32be(9994),
+    ...Array.from({ length: 20 }, () => 0),
+    ...u32be((100 + registros.length) / 2),
+    ...u32(1000),
+    ...u32(tipo),
+    ...Array.from({ length: 64 }, () => 0),
+  ];
+  return new Uint8Array([...cabecera, ...registros]);
+};
+
+/** Un `.dbf` con estos campos de texto, cada uno con su largo en bytes, y estas filas. */
+export const dbfDe = (
+  campos: ReadonlyArray<readonly [string, number]>,
+  filas: ReadonlyArray<Readonly<Record<string, string>>>,
+): Uint8Array<ArrayBuffer> => {
+  const texto = new TextEncoder();
+  const largo = 1 + campos.reduce((suma, [, bytes]) => suma + bytes, 0);
+  const descriptores = campos.flatMap(([nombre, bytes]) => [
+    ...Array.from({ length: 11 }, (_, k) => nombre.charCodeAt(k) || 0),
+    "C".charCodeAt(0),
+    ...u32(0),
+    bytes,
+    ...Array.from({ length: 15 }, () => 0),
+  ]);
+  const cabecera = [
+    3,
+    126,
+    1,
+    20,
+    ...u32(filas.length),
+    ...u16(32 + descriptores.length + 1),
+    ...u16(largo),
+    ...Array.from({ length: 20 }, () => 0),
+  ];
+  const registros = filas.flatMap((fila) => [
+    0x20,
+    ...campos.flatMap(([nombre, bytes]) => {
+      const valor = [...texto.encode(fila[nombre] ?? "")];
+      return [...valor, ...Array.from({ length: bytes - valor.length }, () => 0x20)];
+    }),
+  ]);
+  return new Uint8Array([...cabecera, ...descriptores, 0x0d, ...registros]);
+};
+
+/** El `.prj` de los Shapefile del ICGC: ETRS89 en UTM del huso 31 norte. */
+export const PRJ_DEL_ICGC =
+  'PROJCS["ETRS_1989_UTM_Zone_31N",GEOGCS["GCS_ETRS_1989",DATUM["D_ETRS_1989",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",3.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]';
+
+/** Un municipio de prueba como los del ICGC: su código INE, su nombre y sus polígonos en grados. */
+export interface MunicipioDePrueba {
+  readonly codigo: string;
+  readonly nombre: string;
+  /** Polígonos con sus anillos cerrados, el exterior girando a la izquierda, como en el GML. */
+  readonly poligonos: ReadonlyArray<ReadonlyArray<ReadonlyArray<Vertice>>>;
+}
+
+/**
+ * El Shapefile de municipios del ICGC con estos municipios: en UTM del huso 31, con los anillos
+ * exteriores girando como las agujas del reloj y los agujeros al revés, y el código con su dígito
+ * de control.
+ */
+export const shapefileDelIcgc = (municipios: ReadonlyArray<MunicipioDePrueba>) => ({
+  shp: shpDe(
+    municipios.map(({ poligonos }) =>
+      poligonos.flatMap((anillos) =>
+        anillos.map((anillo) => anillo.toReversed().map(([x, y]) => utmDeGeograficas(x, y, 31))),
+      ),
+    ),
+  ),
+  dbf: dbfDe(
+    [
+      ["CODIMUNI", 6],
+      ["NOMMUNI", 60],
+    ],
+    municipios.map(({ codigo, nombre }) => ({
+      CODIMUNI: `${codigo}${digitoDeControl(codigo)}`,
+      NOMMUNI: nombre,
+    })),
+  ),
+  prj: PRJ_DEL_ICGC,
+  cpg: "UTF-8",
+});
+
+/** El nombre, sin extensión, del Shapefile de municipios dentro del ZIP de prueba del ICGC. */
+export const BASE_DEL_ICGC = "divisions-administratives-v2r2-municipis-5000-20260120";
+
+/** El ZIP del ICGC con el Shapefile de estos municipios. */
+export const zipDelIcgc = (municipios: ReadonlyArray<MunicipioDePrueba>) => {
+  const { shp, dbf, prj, cpg } = shapefileDelIcgc(municipios);
+  return zipDe([
+    [`${BASE_DEL_ICGC}.shp`, shp],
+    [`${BASE_DEL_ICGC}.dbf`, dbf],
+    [`${BASE_DEL_ICGC}.prj`, prj],
+    [`${BASE_DEL_ICGC}.cpg`, cpg],
+  ]);
+};
+
+/** Los municipios de prueba de Cataluña como los da el ICGC: los mismos A y B que da el IGN. */
+export const MUNICIPIOS_DEL_ICGC_DE_PRUEBA: ReadonlyArray<MunicipioDePrueba> = [
+  {
+    codigo: "08001",
+    nombre: "Municipi A",
+    poligonos: [
+      [
+        [
+          [2, 41],
+          [2.02, 41],
+          [2.03, 41.02],
+          [2, 41.02],
+          [2, 41],
+        ],
+      ],
+    ],
+  },
+  {
+    codigo: "08002",
+    nombre: "Municipi B",
+    poligonos: [
+      [
+        [
+          [2.02, 41],
+          [2.05, 41],
+          [2.05, 41.02],
+          [2.03, 41.02],
+          [2.02, 41],
+        ],
+      ],
+    ],
+  },
+];
+
+/** La página del producto del ICGC, con lo que se lee de ella. */
+export const paginaDelIcgcDePrueba = (
+  licencia = '<a href="http://creativecommons.org/licenses/by/4.0/deed.ca">Geoinformació de l’ICGC subjecta a una llicència de Reconeixement 4.0 Internacional de Creative Commons.</a>',
+) =>
+  [
+    "<!DOCTYPE html>",
+    '<html lang="ca"><head><title>Divisions administratives | icgc</title></head><body>',
+    "<h1>Divisions administratives</h1>",
+    licencia,
+    "<p>Darrera actualització. Data: 20/01/2026.</p>",
+    '<a href="https://datacloud.icgc.cat/datacloud/divisions-administratives/gpkg/divisions-administratives-v2r2-20260120.zip">Geopackage</a>',
+    '<a href="https://datacloud.icgc.cat/datacloud/divisions-administratives/shp/divisions-administratives-v2r2-20260120.zip">SHP</a>',
+    "</body></html>",
+  ].join("\n");
