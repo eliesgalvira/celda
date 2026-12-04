@@ -219,6 +219,63 @@ describe("las medidas de exposición de la ficha", () => {
     );
   });
 
+  it("una bajo umbral lleva su «<», se compara como su umbral y solo es la más alta si nada la pasa", () => {
+    const bajoUmbral = {
+      distanciaMetros: 30,
+      acimutGrados: 90,
+      microvatiosPorCm2: 0.01,
+      bajoUmbral: true,
+    } as const;
+    const conMedidas = (
+      medidasDeExposicion: NonNullable<EstacionDeFicha["medidasDeExposicion"]>,
+    ): Ficha => ({ ...GAVA, estaciones: [estacion("orange", { medidasDeExposicion })] });
+
+    const solas = textosExposicion(conMedidas([bajoUmbral]), BAREMO);
+    assert.strictEqual(solas.maxima?.valor, "<0,01");
+    assert.strictEqual(solas.maxima?.quien, "Orange, a 30\u00a0m de la antena");
+    assert.deepStrictEqual(solas.maxima?.barra, { parte: 0.01 / 49.93179, final: "49,9" });
+    assert.match(
+      textoPlano(solas.maxima?.nota ?? []),
+      /^Es menos del 0,005\u00a0% del nivel de referencia, que es 200\u00a0µW\/cm²\./u,
+    );
+    // 0,01 µW/cm² son −20 dB, 13 dB bajo lo típico: 3,25 desviaciones.
+    assert.deepStrictEqual(solas.maxima?.frente, {
+      tipo: "comparada",
+      masAltaQue: 17,
+      nota:
+        "Se compara con las medidas de la provincia de Barcelona, porque en Gavà hay pocas. De esta " +
+        "solo se sabe que es menor que 0,01\u00a0µW/cm², y se compara como si fuera ese valor. La " +
+        "típica a 30\u00a0m de la antena es 0,2\u00a0µW/cm².",
+    });
+    assert.deepStrictEqual(solas.estaciones[0]?.filas, [
+      { distancia: "30 m", direccion: "este", valor: "<0,01", comparacion: { masAltaQue: 17 } },
+    ]);
+    assert.strictEqual(
+      plano(solas.explicacion).at(-1),
+      "Las que llevan «<» quedaron por debajo de lo que detecta el equipo de medida. Solo se sabe " +
+        "que son menores que el valor escrito, y al compararlas cuentan como ese valor.",
+    );
+
+    // 0,01 medido es más que «<0,01», y va antes o después en la lista.
+    const medida = { distanciaMetros: 30, acimutGrados: 90, microvatiosPorCm2: 0.01 };
+    for (const medidas of [
+      [bajoUmbral, medida],
+      [medida, bajoUmbral],
+    ]) {
+      const juntas = textosExposicion(conMedidas(medidas), BAREMO);
+      assert.strictEqual(juntas.maxima?.valor, "0,01");
+      assert.lengthOf(juntas.explicacion, 4);
+    }
+
+    // De un umbral muy alto no se dice que sea «unas veces mayor», y la barra no se sale.
+    const alto = textosExposicion(
+      conMedidas([{ ...bajoUmbral, microvatiosPorCm2: 60 }]),
+      BAREMO,
+    ).maxima;
+    assert.strictEqual(alto?.barra?.parte, 1);
+    assert.notInclude(alto?.frente?.nota ?? "", "veces mayor");
+  });
+
   it("de una estación sin medidas dicen si Celda aún no las ha leído o si el registro no publica ninguna", () => {
     const ficha: Ficha = {
       ...GAVA,

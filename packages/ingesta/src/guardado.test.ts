@@ -6,7 +6,13 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
 import type { FichaLeida } from "./extractor.ts";
-import { huellaDeFicha, observacionDe, type ObservacionGuardada, trasFicha } from "./guardado.ts";
+import {
+  huellaDeFicha,
+  huellaSinBajoUmbral,
+  observacionDe,
+  type ObservacionGuardada,
+  trasFicha,
+} from "./guardado.ts";
 import { conFilasRotadas } from "./pruebas/ficha.ts";
 import { leerMuestra } from "./pruebas/grabado.ts";
 import { bandasDeFilas, leerFicha, medidasDeFilas } from "./registro-oficial/normalizar.ts";
@@ -218,6 +224,67 @@ describe("trasFicha con las filas en otro orden (ADR 0027)", () => {
           assert.isTrue(cambiada);
           assert.strictEqual(guardada.fecha, HOY);
         }
+      }
+    }).pipe(conMuestras),
+  );
+});
+
+describe("trasFicha con las medidas bajo umbral (lectura 4)", () => {
+  /** La ficha grabada con una de sus medidas bajo umbral, y lo que guardaba de ella la lectura 3. */
+  const conBajoUmbral = Effect.gen(function* () {
+    const { html } = yield* grabada("detalle-telefonica-0802878.iso-8859-1.html");
+    const publicada = html.replace("<p>0.12629</p>", "<p><0.01</p>");
+    assert.notStrictEqual(publicada, html);
+    const ficha = leida(publicada);
+    const guardadaPorLaLectura3: ObservacionGuardada = {
+      ...leidaSinMedidas,
+      bandas: ficha.bandas,
+      medidasDeExposicion: ficha.medidasDeExposicion.filter((m) => m.bajoUmbral === undefined),
+      huellaDeFicha: huellaDeFicha(
+        leida(html.replace("<p>0.12629</p>", "<p></p>")).cruda ?? assert.fail(""),
+      ),
+    };
+    return { publicada, ficha, guardadaPorLaLectura3 };
+  });
+
+  it.effect("leerlas por primera vez se publica con un hecho sin cambio y sin mover la fecha", () =>
+    Effect.gen(function* () {
+      const { publicada, ficha, guardadaPorLaLectura3 } = yield* conBajoUmbral;
+      assert.strictEqual(
+        huellaSinBajoUmbral(ficha.cruda ?? assert.fail("")),
+        guardadaPorLaLectura3.huellaDeFicha,
+      );
+      // También si el registro da las filas en otro orden.
+      for (const html of [publicada, conFilasRotadas(publicada)]) {
+        const primera = trasFicha(guardadaPorLaLectura3, leida(html), HOY);
+        assert.isTrue(primera.cambiada);
+        assert.deepStrictEqual(primera.hecho?.tipo === "ficha" && primera.hecho.cambia, false);
+        assert.strictEqual(primera.guardada.fecha, ANTES);
+        assert.deepStrictEqual(primera.guardada.medidasDeExposicion, ficha.medidasDeExposicion);
+        assert.isTrue(primera.guardada.medidasDeExposicion?.some((m) => m.bajoUmbral === true));
+        const segunda = trasFicha(primera.guardada, leida(publicada), HOY + DIA);
+        assert.isFalse(segunda.cambiada);
+        assert.isUndefined(segunda.hecho);
+      }
+    }).pipe(conMuestras),
+  );
+
+  it.effect("un cambio del registro a la vez, o después, sí mueve la fecha", () =>
+    Effect.gen(function* () {
+      const { publicada, ficha, guardadaPorLaLectura3 } = yield* conBajoUmbral;
+      const alDia = trasFicha(guardadaPorLaLectura3, ficha, ANTES + DIA).guardada;
+      const otraBanda = publicada.replace("3460.00 - 3600.00", "3420.00 - 3500.00");
+      // El mismo número, sin el «<».
+      const yaMedida = publicada.replace("<p><0.01</p>", "<p>0.01</p>");
+      for (const [previa, html] of [
+        [guardadaPorLaLectura3, otraBanda],
+        [alDia, yaMedida],
+      ] as const) {
+        assert.notStrictEqual(html, publicada);
+        const { guardada, cambiada, hecho } = trasFicha(previa, leida(html), HOY);
+        assert.isTrue(cambiada);
+        assert.deepStrictEqual(hecho?.tipo === "ficha" && hecho.cambia, true);
+        assert.strictEqual(guardada.fecha, HOY);
       }
     }).pipe(conMuestras),
   );

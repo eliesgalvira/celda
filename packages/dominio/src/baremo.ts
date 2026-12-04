@@ -76,9 +76,12 @@ export const UNO_POR_CIENTO_DEL_NIVEL = NIVEL_DE_REFERENCIA_MAS_BAJO / 100;
  */
 export const MedidasDeEspana = Schema.Struct({
   medidas: Schema.Int,
-  /** Cuántas no llegan al 1 % del nivel de referencia más bajo (`UNO_POR_CIENTO_DEL_NIVEL`). */
+  /**
+   * Cuántas no llegan al 1 % del nivel de referencia más bajo (`UNO_POR_CIENTO_DEL_NIVEL`). Una
+   * medida bajo umbral cuenta si su umbral no lo pasa.
+   */
   bajoElUnoPorCiento: Schema.Int,
-  /** La más alta, en µW/cm², tal como la publica el registro. */
+  /** La más alta de las que tienen valor, en µW/cm², tal como la publica el registro. */
   maxima: Schema.Finite,
 });
 export type MedidasDeEspana = typeof MedidasDeEspana.Type;
@@ -140,7 +143,10 @@ export interface PuntoDeMedida {
   readonly y: number;
 }
 
-/** El punto de una medida en el baremo. */
+/**
+ * El punto de una medida en el baremo. Una medida bajo umbral cuenta como su umbral, lo más alto que
+ * puede ser: con su valor de verdad quedaría igual o más abajo.
+ */
 export const puntoDeMedida = (
   medida: Pick<MedidaDeExposicion, "distanciaMetros" | "microvatiosPorCm2">,
 ): PuntoDeMedida => ({

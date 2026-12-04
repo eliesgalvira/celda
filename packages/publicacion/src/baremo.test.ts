@@ -227,6 +227,26 @@ describe("medidasDeEspana", () => {
       maxima: 47.13344,
     });
   });
+
+  it("una bajo umbral no llega al 1 % si su umbral no lo pasa, y nunca es la más alta", () => {
+    const bajoUmbral = (acimut: number, umbral: number): MedidaDeExposicion => ({
+      ...medida(30, acimut, umbral),
+      bajoUmbral: true,
+    });
+    const valores = valoresDeFichas([
+      ficha("a", enBarcelona("08089"), [
+        // «<0,01» y 0,01 en el mismo punto son dos medidas.
+        estacion("orange", [bajoUmbral(90, 0.01), medida(30, 90, 0.01)]),
+        // De «<2» se sabe que no llega a 2; de «<60», no.
+        estacion("vodafone", [bajoUmbral(90, 0.01), bajoUmbral(180, 2), bajoUmbral(270, 60)]),
+      ]),
+    ]);
+    assert.deepStrictEqual(medidasDeEspana(valores), {
+      medidas: 4,
+      bajoElUnoPorCiento: 3,
+      maxima: 0.01,
+    });
+  });
 });
 
 describe("baremoDeProvincia", () => {
@@ -309,6 +329,30 @@ describe("baremoDeProvincia", () => {
     );
     assert.isNull(pocos.zonaProvincial);
     assert.deepStrictEqual(pocos.municipios, []);
+  });
+
+  it("las medidas bajo umbral bajan lo típico, y su valor de verdad no cambia las rectas", () => {
+    const medidas = provincia([["08019", 200]]);
+    const umbral = 0.01;
+    const bajoUmbral = (valor: number) =>
+      medidas
+        .filter((_, i) => i % 10 === 0)
+        .map((m) => ({ ...m, emplazamiento: `${m.emplazamiento}-bajo`, microvatiosPorCm2: valor }));
+    const sinEllas = baremoDeProvincia(VERSION, "08", medidas, ESPANA);
+    const conEllas = baremoDeProvincia(VERSION, "08", [...medidas, ...bajoUmbral(umbral)], ESPANA);
+    const x = Math.log10(50);
+    assert.isBelow(enLaRecta(conEllas.tipica, x), enLaRecta(sinEllas.tipica, x));
+    // Quedan por debajo de lo típico, así que valgan lo que valgan bajo el umbral da lo mismo.
+    const masBajas = baremoDeProvincia(VERSION, "08", [...medidas, ...bajoUmbral(0)], ESPANA);
+    assert.deepStrictEqual(masBajas.tipica, conEllas.tipica);
+    assert.deepStrictEqual(masBajas.separacion, conEllas.separacion);
+    // Sin ellas, la misma medida salía más abajo entre las de su zona.
+    const puesto = (baremo: typeof conEllas) =>
+      compararMedida(baremo, baremo.zonaProvincial ?? assert.fail("sin zona provincial"), {
+        distanciaMetros: 50,
+        microvatiosPorCm2: 0.2,
+      }).masAltaQue;
+    assert.isAbove(puesto(conEllas), puesto(sinEllas));
   });
 
   it("no depende del orden de las medidas, y una medida de 0 queda la más baja", () => {

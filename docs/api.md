@@ -95,7 +95,7 @@ Una ficha lleva:
 - `direccion`, tal como la publica el registro, y `lugar`, el municipio y la provincia del IGN en que cae el punto.
 - `estaciones`: una por compañía, con
   - `bandas`: cada una con la referencia del expediente en el registro, los rangos de frecuencia que publica (`desdeMhz`, `hastaMhz`), la banda en MHz y el año del expediente, que es una cota inferior y no la fecha de alta;
-  - `medidasDeExposicion`: las medidas de exposición del ministerio alrededor de la estación base, con `distanciaMetros`, `acimutGrados` y `microvatiosPorCm2` (el acimut es el del punto de medida, ver abajo). Una lista vacía es que el registro no publica ninguna; si falta, Celda aún no ha leído esa ficha del registro;
+  - `medidasDeExposicion`: las medidas de exposición del ministerio alrededor de la estación base, con `distanciaMetros`, `acimutGrados` y `microvatiosPorCm2` (el acimut es el del punto de medida, ver abajo). Con `bajoUmbral: true`, el registro la publica como «<x» y `microvatiosPorCm2` es ese umbral: la exposición medida es menor. Una lista vacía es que el registro no publica ninguna; si falta, Celda aún no ha leído esa ficha del registro;
   - `origenes`: de dónde sale cada dato, con el enlace a la página del registro oficial, la fecha y el `historial` de lo que Celda ha visto cambiar en él;
   - `bandasSinLeer`: `true` si Celda aún no ha leído la ficha del registro y pueden faltar bandas.
 - `correcciones`: las de la comunidad que la moderación ha aceptado, si hay alguna. Van al lado de lo que dice el registro y nunca lo sustituyen.

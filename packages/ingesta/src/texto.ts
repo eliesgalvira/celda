@@ -96,11 +96,17 @@ const ENTIDADES = new Map(
   }),
 );
 
+/**
+ * Una etiqueta o un comentario. Como en un navegador, un `<` solo los abre si le sigue una letra,
+ * `/`, `!` o `?`. Si no, es texto, como en `<p><0.01</p>`.
+ */
+const ETIQUETA = /<[a-z/!?][^>]*>/giu;
+
 /** Texto visible de un trozo de HTML: sin etiquetas y con las entidades resueltas. */
 export const textoDeHtml = (html: string): string =>
   repararTexto(
     html
-      .replaceAll(/<[^>]*>/gu, " ")
+      .replaceAll(ETIQUETA, " ")
       .replaceAll(/&#(\d+);/gu, (_, codigo: string) => String.fromCharCode(Number(codigo)))
       .replaceAll(/&([a-zA-Z]+);/gu, (entidad, nombre: string) => ENTIDADES.get(nombre) ?? entidad),
   );

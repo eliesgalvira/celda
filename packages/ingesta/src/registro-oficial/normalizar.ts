@@ -7,7 +7,11 @@ import {
   type Rango,
 } from "@celda/dominio/banda";
 import type { Compania } from "@celda/dominio/compania";
-import { type MedidaDeExposicion, medidasEnOrden } from "@celda/dominio/exposicion";
+import {
+  type MedidaDeExposicion,
+  medidasEnOrden,
+  type ValorDeMedida,
+} from "@celda/dominio/exposicion";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -301,18 +305,31 @@ const numeroDeNiveles = (texto: string): number | undefined => {
   return /^\d+(\.\d*)?([eE][+-]?\d+)?$/u.test(numero) ? Number(numero) : undefined;
 };
 
+/**
+ * El valor de una medida. El registro publica como «<0.01» la que quedó por debajo de lo que detecta
+ * el equipo. Nada queda por debajo de 0, así que «<0» no es un valor.
+ */
+const valorDeNiveles = (texto: string): ValorDeMedida | undefined => {
+  if (!texto.startsWith("<")) {
+    const microvatiosPorCm2 = numeroDeNiveles(texto);
+    return microvatiosPorCm2 === undefined ? undefined : { microvatiosPorCm2 };
+  }
+  const umbral = numeroDeNiveles(texto.slice(1).trim());
+  return umbral === undefined || umbral === 0
+    ? undefined
+    : { microvatiosPorCm2: umbral, bajoUmbral: true };
+};
+
 /** Convierte una fila de la tabla de niveles en una medida, o explica por qué no puede. */
 export const medidaDeFila = (fila: FilaDeNiveles): Result.Result<MedidaDeExposicion, string> => {
   const distanciaMetros = numeroDeNiveles(fila.distancia);
   const acimutGrados = numeroDeNiveles(fila.acimut);
-  const microvatiosPorCm2 = numeroDeNiveles(fila.valor);
-  return distanciaMetros === undefined ||
-    acimutGrados === undefined ||
-    microvatiosPorCm2 === undefined
+  const valor = valorDeNiveles(fila.valor);
+  return distanciaMetros === undefined || acimutGrados === undefined || valor === undefined
     ? Result.fail(
         `Medida ilegible en la ficha: ${fila.distancia} m, ${fila.acimut}°, ${fila.valor} µW/cm²`,
       )
-    : Result.succeed({ distanciaMetros, acimutGrados, microvatiosPorCm2 });
+    : Result.succeed({ distanciaMetros, acimutGrados, ...valor });
 };
 
 /**
@@ -338,8 +355,10 @@ export const medidasDeFilas = (
  * 2. Las medidas de exposición del ministerio (#73).
  * 3. La banda de 26 GHz escrita en GHz se lee en MHz, las bandas de las licencias locales de
  *    2,6 GHz se dejan fuera y la ficha guarda la huella de sus tablas en crudo (ADR 0027).
+ * 4. Las medidas bajo umbral, que el registro publica como «<x». Hasta entonces el «<» se tomaba
+ *    por el principio de una etiqueta y la fila contaba como una sin valor.
  */
-export const VERSION_DE_LECTURA = 3;
+export const VERSION_DE_LECTURA = 4;
 
 /**
  * Las bandas y las medidas de exposición de las tablas de una ficha tal como las escribe el

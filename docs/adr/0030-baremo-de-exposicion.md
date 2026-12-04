@@ -1,6 +1,6 @@
 # Baremo de exposición: cada medida del ministerio frente a las de su zona, teniendo en cuenta la distancia
 
-Estado: aceptada el 22/10/2026 con el #86, que la implementa. Decide cómo enseña la ficha las medidas de exposición del ministerio, que el [ADR 0016](0016-capa-por-provincias-con-resumen-nacional.md) dejó en los lotes desde el #73 sin enseñarlas. Las normas y lo que se sabe de las medidas salen de la investigación 09 (`docs/investigacion/reclamaciones-y-exposicion.md`, #79). El glosario gana el nivel de referencia y el baremo de exposición. Revisada el 24/10/2026: cómo se enseña cambió tras una sesión con el usuario, y el baremo pasa al formato 2 con las medidas de toda España (abajo, «Revisión del 24/10/2026»).
+Estado: aceptada el 22/10/2026 con el #86, que la implementa. Decide cómo enseña la ficha las medidas de exposición del ministerio, que el [ADR 0016](0016-capa-por-provincias-con-resumen-nacional.md) dejó en los lotes desde el #73 sin enseñarlas. Las normas y lo que se sabe de las medidas salen de la investigación 09 (`docs/investigacion/reclamaciones-y-exposicion.md`, #79). El glosario gana el nivel de referencia y el baremo de exposición. Revisada el 24/10/2026: cómo se enseña cambió tras una sesión con el usuario, y el baremo pasa al formato 2 con las medidas de toda España (abajo, «Revisión del 24/10/2026»). Revisada el 04/12/2026: entran las medidas bajo umbral, que Celda se saltaba (abajo, «Las medidas bajo umbral»).
 
 ## Contexto
 
@@ -123,6 +123,17 @@ Cada fichero de provincia lleva además `espana` (`MedidasDeEspana`): cuántas m
 - **Por qué en cada provincia.** La web ya pide el baremo de la provincia al abrir una ficha con medidas. Un fichero nacional sería otra petición y otro estado de carga para tres números. Repetirlos cuesta menos de 100 bytes por fichero.
 - **La barra no puede salirse.** La más alta de España sale de los mismos lotes que la ficha, sin redondear, así que ninguna medida de esa versión la pasa.
 - La huella de su prueba es la del formato 2, y la prueba de la máquina virtual busca `baremos/2/`.
+
+## Las medidas bajo umbral (04/12/2026)
+
+El registro publica como «<0.01» una medida que quedó por debajo de lo que detecta el equipo. Hasta la lectura 4 de la ficha, Celda se saltaba esas filas, así que faltaban medidas bajas y lo típico de cada provincia salía más alto de lo que es. Las cifras de arriba, del 20/10/2026, no las cuentan.
+
+- **Cómo se guardan.** Con el umbral en `microvatiosPorCm2` y `bajoUmbral: true`. La clave es opcional y solo está en ellas, así que el formato de los lotes sigue siendo el 8 y los de antes se leen igual. «<0,01» y 0,01 en el mismo punto son dos medidas distintas.
+- **En las rectas y los percentiles cuentan como su umbral**, lo más alto que pueden ser. Las rectas solo dependen de qué medidas quedan por encima o por debajo. Con un umbral por debajo de lo típico, la recta de lo típico es la misma con cualquier valor bajo él, y la de la separación también si el umbral se aparta de lo típico más que la mitad de las medidas. Se descartó contarlas como 0: con un umbral alto, las pondría por debajo de medidas más bajas que ellas. También se descartó dejarlas fuera, que es el sesgo que había.
+- **En las de toda España**, una bajo umbral no llega al 1 % del nivel de referencia si su umbral no pasa de 2 µW/cm². Nunca es la más alta, porque no se sabe cuánto es.
+- **El formato del baremo sigue siendo el 2.** Los lotes ya publicados no llevan ninguna, y con ellos sale el mismo fichero. Las trae una versión nueva de los datos, que ya va en el nombre del baremo.
+- **En la ficha** el valor lleva su «<», como en el registro: «<0,01». Si es la más alta del emplazamiento, dice «Es menos del 0,005 % del nivel de referencia», que se compara como si fuera ese valor y cuál es la típica, sin decir cuántas veces mayor es. Entre «<0,01» y 0,01, la más alta es 0,01. El plegable explica el «<» solo si el emplazamiento tiene alguna.
+- **Las fichas ya leídas** se arreglan releyendo el archivo de páginas, sin pedir nada al registro y sin que parezca un cambio suyo (ADR 0027).
 
 ## Consecuencias
 

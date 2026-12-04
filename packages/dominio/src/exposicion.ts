@@ -19,8 +19,13 @@ export const MedidaDeExposicion = Schema.Struct({
    * hacia dónde miran los sectores.
    */
   acimutGrados: Schema.Finite,
-  /** Densidad de potencia medida, en µW/cm². */
+  /** Densidad de potencia medida, en µW/cm². Con `bajoUmbral`, el umbral del que no pasó. */
   microvatiosPorCm2: Schema.Finite,
+  /**
+   * Si el registro la publica como «<x»: quedó por debajo de lo que detecta el equipo de medida, y
+   * solo se sabe que es menor que `microvatiosPorCm2`. Falta en una medida con su valor.
+   */
+  bajoUmbral: Schema.optionalKey(Schema.Literal(true)),
 });
 export type MedidaDeExposicion = typeof MedidaDeExposicion.Type;
 
@@ -31,18 +36,24 @@ export type MedidaDeExposicion = typeof MedidaDeExposicion.Type;
  */
 export const NIVEL_DE_REFERENCIA_MAS_BAJO = 200;
 
+/** Lo que dice de la exposición una medida, sin dónde se tomó. */
+export type ValorDeMedida = Pick<MedidaDeExposicion, "microvatiosPorCm2" | "bajoUmbral">;
+
 /**
- * Lo que identifica una medida: su distancia, su acimut y su valor. Dos estaciones base o dos
- * registros que publican la misma medida publican una sola.
+ * Lo que identifica una medida: su distancia, su acimut y su valor, con su «<» si lo lleva. Dos
+ * estaciones base o dos registros que publican la misma medida publican una sola.
  */
 export const claveDeMedida = (medida: MedidaDeExposicion): string =>
-  `${medida.distanciaMetros}|${medida.acimutGrados}|${medida.microvatiosPorCm2}`;
+  `${medida.distanciaMetros}|${medida.acimutGrados}|${medida.bajoUmbral === true ? "<" : ""}${medida.microvatiosPorCm2}`;
+
+/** De menor a mayor valor: «<0,01» es menos que 0,01 y cuenta como más que cualquier valor menor. */
+export const compararValores = (a: ValorDeMedida, b: ValorDeMedida): number =>
+  a.microvatiosPorCm2 - b.microvatiosPorCm2 ||
+  Number(b.bajoUmbral === true) - Number(a.bajoUmbral === true);
 
 /** Orden estable de las medidas: por acimut, por distancia y por valor. */
 export const compararMedidas = (a: MedidaDeExposicion, b: MedidaDeExposicion): number =>
-  a.acimutGrados - b.acimutGrados ||
-  a.distanciaMetros - b.distanciaMetros ||
-  a.microvatiosPorCm2 - b.microvatiosPorCm2;
+  a.acimutGrados - b.acimutGrados || a.distanciaMetros - b.distanciaMetros || compararValores(a, b);
 
 /**
  * Las medidas en el orden de `compararMedidas`, que mira todos sus campos. Como las bandas

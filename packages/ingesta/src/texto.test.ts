@@ -57,4 +57,19 @@ describe("texto de la fuente", () => {
       "Código – España &desconocida;",
     );
   });
+
+  it("un «<» que no abre una etiqueta es texto, y las etiquetas se quitan igual", () => {
+    for (const [html, texto] of [
+      ["<0.01", "<0.01"],
+      ["<p><0.01</p>", "<0.01"],
+      ['<p style="text-align: center;"><font color="red"><0.001</font></p>', "<0.001"],
+      ["<span>< 0,05</span>", "< 0,05"],
+      ["<p>&lt;0.01</p>", "<0.01"],
+      ["<p>&#60; 0.01</p>", "< 0.01"],
+      ["<P><1.0E-4<BR/></P>", "<1.0E-4"],
+      ["a<!-- una nota -->b<br>c<h3>d</h3 >", "a b c d"],
+    ] as const) {
+      assert.strictEqual(textoDeHtml(html), texto, html);
+    }
+  });
 });

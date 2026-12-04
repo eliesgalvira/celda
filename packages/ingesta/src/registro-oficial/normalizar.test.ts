@@ -303,19 +303,47 @@ describe("ficha del registro oficial", () => {
           fila("", "90.0", "0.1"),
       ),
     );
-    assert.deepStrictEqual(
-      Result.map(leida, (l) => l.medidasDeExposicion),
-      Result.succeed([
-        { distanciaMetros: 10.5, acimutGrados: 0, microvatiosPorCm2: 0.0001 },
-        { distanciaMetros: 80, acimutGrados: 175, microvatiosPorCm2: 0.98806 },
-      ]),
-    );
+    assert.deepStrictEqual(Result.getOrThrow(leida).medidasDeExposicion, [
+      { distanciaMetros: 10.5, acimutGrados: 0, microvatiosPorCm2: 0.0001 },
+      { distanciaMetros: 80, acimutGrados: 175, microvatiosPorCm2: 0.98806 },
+    ]);
+  });
+
+  it("una medida publicada como «<x» quedó bajo ese umbral, con el «<» en el HTML o como entidad", () => {
+    for (const [html, umbral] of [
+      ["<0.01", 0.01],
+      ["&lt;0.01", 0.01],
+      ["&#60;0.001", 0.001],
+      ["< 0,05", 0.05],
+      ["&lt; 0,05", 0.05],
+      ["<1.0E-4", 0.0001],
+      ['<font color="red"><0.01</font>', 0.01],
+      ["<span>< 0.01</span>", 0.01],
+    ] as const) {
+      const enParrafo = fila("80.0", "175.0", html);
+      for (const deFila of [enParrafo, enParrafo.replaceAll(/<\/?p>/gu, "")]) {
+        const leida = leerFicha(fichaCon(fila("20.0", "280.0", "0.19618") + deFila));
+        assert.deepStrictEqual(
+          Result.getOrThrow(leida).medidasDeExposicion,
+          [
+            { distanciaMetros: 80, acimutGrados: 175, microvatiosPorCm2: umbral, bajoUmbral: true },
+            { distanciaMetros: 20, acimutGrados: 280, microvatiosPorCm2: 0.19618 },
+          ],
+          deFila,
+        );
+      }
+    }
   });
 
   it("una medida que no es un número hace ilegible la ficha, como una banda ilegible", () => {
     for (const [html, valor] of [
       ["1.234,5", "1.234,5"],
-      ["&lt; 0.01", "< 0.01"],
+      ["&lt; 1.234,5", "< 1.234,5"],
+      ["&lt;", "<"],
+      ["&lt;&lt;0.01", "<<0.01"],
+      // Nada queda por debajo de 0.
+      ["<0.0", "<0.0"],
+      ["&gt;0.01", ">0.01"],
       ["-0.5", "-0.5"],
       ["0.5 &micro;W", "0.5 µW"],
     ] as const) {

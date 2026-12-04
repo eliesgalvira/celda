@@ -699,6 +699,12 @@ describe("panel del emplazamiento", () => {
               medidasDeExposicion: [
                 { distanciaMetros: 7, acimutGrados: 320, microvatiosPorCm2: 0.66219 },
                 { distanciaMetros: 13, acimutGrados: 330, microvatiosPorCm2: 0.08923 },
+                {
+                  distanciaMetros: 40,
+                  acimutGrados: 350,
+                  microvatiosPorCm2: 0.01,
+                  bajoUmbral: true,
+                },
               ],
             }
           : estacion,
@@ -752,7 +758,7 @@ describe("panel del emplazamiento", () => {
         within(tabla())
           .getAllByRole("row")
           .map((fila) => fila.textContent),
-        ["DistanciaDirecciónµW/cm²", "7 mnoroeste0,662", "13 mnoroeste0,0892"],
+        ["DistanciaDirecciónµW/cm²", "7 mnoroeste0,662", "13 mnoroeste0,0892", "40 mnorte<0,01"],
       );
       assert.isNotNull(
         getByText("Celda aún no ha leído sus medidas de exposición en el registro oficial."),
@@ -789,6 +795,7 @@ describe("panel del emplazamiento", () => {
           "DistanciaDirecciónµW/cm²Más alta que",
           "7 mnoroeste0,66263 de 100",
           "13 mnoroeste0,089241 de 100",
+          "40 mnorte<0,0117 de 100",
         ],
       );
       assert.deepStrictEqual(jergaEn(document.body), []);

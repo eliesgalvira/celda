@@ -455,6 +455,7 @@ describe("lote de fichas de una provincia", () => {
     origenes: [],
   };
   const medida = { distanciaMetros: 80, acimutGrados: 175, microvatiosPorCm2: 0.98806 };
+  const bajoUmbral = { ...medida, microvatiosPorCm2: 0.01, bajoUmbral: true } as const;
 
   it("un lote lleva la marca de sin ficha, las bandas sin leer y las medidas de cada estación", () => {
     const contenido = generarLoteDeProvincia(
@@ -470,7 +471,7 @@ describe("lote de fichas de una provincia", () => {
               bandasSinLeer: true,
               origenes: [],
             },
-            { ...orange, sinFichaEnRegistro: NOCHE, medidasDeExposicion: [medida] },
+            { ...orange, sinFichaEnRegistro: NOCHE, medidasDeExposicion: [medida, bajoUmbral] },
           ],
         },
       ],
@@ -487,7 +488,7 @@ describe("lote de fichas de una provincia", () => {
       ]),
       [
         [undefined, true, undefined],
-        [NOCHE, false, [medida]],
+        [NOCHE, false, [medida, bajoUmbral]],
       ],
     );
   });

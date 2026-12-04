@@ -507,6 +507,22 @@ describe("fusionar", () => {
     assert.isUndefined(medidas("movistar"));
   });
 
+  it("una medida bajo umbral no es la misma que una con ese valor, y va antes que ella", () => {
+    const medida = { distanciaMetros: 70, acimutGrados: 30, microvatiosPorCm2: 0.01 };
+    const bajoUmbral = { ...medida, bajoUmbral: true } as const;
+    const [emplazamiento] = fusionar([
+      {
+        ...observacion({ compania: "vodafone", codigo: "086040" }),
+        medidasDeExposicion: [medida, bajoUmbral],
+      },
+      {
+        ...observacion({ compania: "vodafone", codigo: "86040" }),
+        medidasDeExposicion: [bajoUmbral],
+      },
+    ]);
+    assert.deepStrictEqual(emplazamiento?.estaciones[0]?.medidasDeExposicion, [bajoUmbral, medida]);
+  });
+
   it("no depende del orden de la entrada", () => {
     const entrada = [
       observacion({ compania: "orange", codigo: "CATR0228A" }),

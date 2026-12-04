@@ -1,7 +1,7 @@
 // Cada prueba es su propio punto de entrada y monta sus capas, nuevas en cada una.
 // @effect-diagnostics strictEffectProvide:off
 import { archivar, type PaginaDelRegistro } from "@celda/ingesta/archivo";
-import { ObservacionGuardada } from "@celda/ingesta/guardado";
+import { huellaSinBajoUmbral, ObservacionGuardada } from "@celda/ingesta/guardado";
 import { lecturaDeFicha, VERSION_DE_LECTURA } from "@celda/ingesta/registro-oficial/normalizar";
 import { decodificarLatin1 } from "@celda/ingesta/texto";
 import { AlmacenDelArchivo, AlmacenNoDisponible } from "@celda/publicacion/almacen";
@@ -33,7 +33,7 @@ import {
   type Entorno,
   unaNoche,
 } from "./pruebas/entorno.ts";
-import { fichasGrabadas, geoportal, latin1 } from "./pruebas/geoportal.ts";
+import { type Fichas, fichasGrabadas, geoportal, latin1 } from "./pruebas/geoportal.ts";
 
 const NOCHE = Date.UTC(2026, 9, 7, 2, 15);
 const DIA = 86_400_000;
@@ -41,6 +41,7 @@ const DIA = 86_400_000;
 const decodificarObservacion = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ObservacionGuardada),
 );
+const codificarObservacion = Schema.encodeEffect(Schema.fromJsonString(ObservacionGuardada));
 
 /** Las filas de cada tabla de un archivo, leídas con su propio cliente, para comparar dos. */
 const tablasDelArchivo = (fichero: string) =>
@@ -474,6 +475,75 @@ describe("archivo de páginas del registro (ADR 0027)", () => {
           // Lo aplicado va también al historial de cada registro (ADR 0027).
           const comprobacion = yield* comprobarHistorial(entorno);
           assert.deepStrictEqual(comprobacion.primeras, []);
+        }),
+      ),
+  );
+
+  it.effect(
+    "releer el archivo recupera las medidas bajo umbral de la lectura 3 sin cambiar ninguna fecha ni el historial",
+    () =>
+      conEntorno((entorno) =>
+        Effect.gen(function* () {
+          const clave = "ORANGE ESPAGNE, S.A.U. - CATR0228A";
+          const grabadas = yield* fichasGrabadas;
+          const html = decodificarLatin1(grabadas.orange).replace("<p>0.19618</p>", "<p><0.01</p>");
+          const fichas = yield* Ref.make<Fichas>((codigo) =>
+            codigo === "CATR0228A" ? latin1(html) : grabadas.fichas(codigo),
+          );
+          const registro = yield* geoportal(fichas);
+          yield* TestClock.setTime(NOCHE);
+          yield* unaNoche(entorno, yield* registro.extractor);
+          const enLaBase = <A, E>(efecto: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+            efecto.pipe(Effect.provide(SqliteClient.layer({ filename: entorno.base })));
+          const guardada = enLaBase(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const [fila] = yield* sql<{
+                readonly datos: string;
+              }>`SELECT datos FROM observaciones WHERE clave = ${clave}`;
+              return yield* decodificarObservacion(fila?.datos ?? "");
+            }),
+          );
+          const deHoy = yield* guardada;
+          assert.strictEqual(
+            deHoy.medidasDeExposicion?.filter((m) => m.bajoUmbral === true).length,
+            1,
+          );
+
+          // Como la dejó la lectura 3 con la misma página: sin la medida y con su huella.
+          const leida = lecturaDeFicha(html);
+          const cruda = leida.resultado === "leida" ? leida.ficha.cruda : undefined;
+          const deLaLectura3 = yield* codificarObservacion({
+            ...deHoy,
+            medidasDeExposicion: (deHoy.medidasDeExposicion ?? []).filter(
+              (m) => m.bajoUmbral === undefined,
+            ),
+            huellaDeFicha: huellaSinBajoUmbral(cruda ?? assert.fail("sin las filas de la ficha")),
+          });
+          yield* enLaBase(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`UPDATE observaciones SET datos = ${deLaLectura3}, ficha_leida_con = 3
+                WHERE clave = ${clave}`;
+            }),
+          );
+          assert.strictEqual((yield* comprobarHistorial(entorno)).distintas, 1);
+
+          const releida = yield* conBase(
+            entorno.base,
+            conArchivo(entorno.archivo, releerArchivo(true)),
+          );
+          assert.strictEqual(releida.aplicadas.aplicada, 1);
+          assert.deepStrictEqual(yield* guardada, deHoy);
+          assert.deepStrictEqual((yield* comprobarHistorial(entorno)).primeras, []);
+          const conCambio = yield* enLaBase(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              return yield* sql`SELECT version FROM hechos
+                WHERE clave = ${clave} AND tipo = 'ficha' AND json_extract(datos, '$.cambia') = 1`;
+            }),
+          );
+          assert.deepStrictEqual(conCambio, []);
         }),
       ),
   );

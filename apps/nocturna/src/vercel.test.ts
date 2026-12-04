@@ -6,6 +6,7 @@ import {
   decodificarManifiesto,
   ficheroDeManifiesto,
   leerCapaDeProvincia,
+  leerLoteDeProvincia,
   leerResumen,
   selloDeVersion,
 } from "@celda/dominio/provincias";
@@ -14,6 +15,7 @@ import {
   type FuenteGrabada,
   muestraCampusNord,
 } from "@celda/ingesta/pruebas/grabado";
+import { decodificarLatin1 } from "@celda/ingesta/texto";
 import { AlmacenDeFicheros } from "@celda/publicacion/almacen";
 import { almacenEnCarpeta } from "@celda/publicacion/almacenes/carpeta";
 import { NodeServices } from "@effect/platform-node";
@@ -29,6 +31,7 @@ import { TestClock } from "effect/testing";
 
 import { montarCapasEn } from "./capas.ts";
 import { conEntorno, contenidoDe, type Entorno, unaNoche } from "./pruebas/entorno.ts";
+import { type Fichas, fichasGrabadas, geoportal, latin1 } from "./pruebas/geoportal.ts";
 
 /** Un manifiesto de publicación escrito a mano, para las publicaciones a medias. */
 const codificarManifiesto = Schema.encodeEffect(
@@ -232,6 +235,66 @@ describe("las capas en Vercel", () => {
         }),
       ),
     60_000,
+  );
+
+  it.effect(
+    "las medidas que el registro publica como «<x» llegan del HTML al lote y al baremo",
+    () =>
+      conEntorno((entorno) =>
+        Effect.gen(function* () {
+          const { orange } = yield* fichasGrabadas;
+          // La ficha de 6 medidas, con dos bajo umbral, para todas las estaciones base.
+          const pagina = latin1(
+            decodificarLatin1(orange)
+              .replace("<p>0.19618</p>", "<p><0.01</p>")
+              .replace("<p>0.42784</p>", "<p>&lt; 0,05</p>"),
+          );
+          const fichas = yield* Ref.make<Fichas>(() => pagina);
+          const registro = yield* geoportal(fichas);
+          yield* TestClock.setTime(NOCHE);
+          yield* unaNoche(entorno, yield* registro.extractor);
+
+          const montado = yield* contenidoDe(yield* construir(entorno));
+          const publicadas = [...montado].flatMap(([fichero, contenido]) =>
+            fichero.startsWith("fichas/08/")
+              ? Result.getOrThrow(leerLoteDeProvincia(contenido, "08"))
+              : [],
+          );
+          assert.isNotEmpty(publicadas);
+          for (const estacion of publicadas.flatMap((ficha) => ficha.estaciones)) {
+            assert.lengthOf(estacion.medidasDeExposicion ?? [], 6);
+            assert.deepStrictEqual(
+              estacion.medidasDeExposicion?.filter((medida) => medida.bajoUmbral === true),
+              [
+                {
+                  distanciaMetros: 32,
+                  acimutGrados: 36,
+                  microvatiosPorCm2: 0.01,
+                  bajoUmbral: true,
+                },
+                {
+                  distanciaMetros: 51,
+                  acimutGrados: 146,
+                  microvatiosPorCm2: 0.05,
+                  bajoUmbral: true,
+                },
+              ],
+            );
+          }
+          const version = `sitios@${selloVigente(montado)}`;
+          const baremo = leerBaremo(
+            montado.get(ficheroDeBaremo(version, "08")) ?? "",
+            version,
+            "08",
+          );
+          // Las de las compañías de un mismo emplazamiento son las mismas y cuentan una vez.
+          assert.deepStrictEqual(Result.getOrThrow(baremo).espana, {
+            medidas: 6 * publicadas.length,
+            bajoElUnoPorCiento: 6 * publicadas.length,
+            maxima: 0.98806,
+          });
+        }),
+      ),
   );
 
   describe("la orden capas", () => {

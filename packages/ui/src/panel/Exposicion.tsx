@@ -11,7 +11,7 @@ export interface FilaDeExposicion {
   readonly distancia: string;
   /** Hacia dónde queda el punto de medida visto desde la antena: «suroeste». */
   readonly direccion: string;
-  /** En µW/cm², sin la unidad, que va en la cabecera: «2,15». */
+  /** En µW/cm², sin la unidad, que va en la cabecera: «2,15» o «<0,01». */
   readonly valor: string;
   /** Cómo queda frente a las de su zona, si se compara. */
   readonly comparacion:
@@ -41,7 +41,7 @@ const EXTREMOS = `mt-1 flex justify-between ${ETIQUETA}`;
 const NOTA = "text-[13px] leading-relaxed text-tinta-suave";
 
 export interface MedidaMasAltaProps {
-  /** En µW/cm², sin la unidad: «2,15». */
+  /** En µW/cm², sin la unidad: «2,15» o «<0,01». */
   readonly valor: string;
   /** Las compañías que la publican. */
   readonly companias: ReadonlyArray<Compania>;

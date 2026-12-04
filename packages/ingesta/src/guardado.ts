@@ -75,6 +75,17 @@ export const huellaDeFicha = (cruda: FichaCruda): string =>
       .join("\u001d"),
   );
 
+/**
+ * La huella que daba a las mismas tablas la lectura 3 de la ficha, que dejaba vacío el valor de las
+ * medidas bajo umbral («<0.01»). Con ella se distingue leer esas medidas por primera vez de un
+ * cambio del registro.
+ */
+export const huellaSinBajoUmbral = (cruda: FichaCruda): string =>
+  huellaDeFicha({
+    ...cruda,
+    niveles: cruda.niveles.map((f) => (f.valor.startsWith("<") ? { ...f, valor: "" } : f)),
+  });
+
 /** Los campos del listado de una observación guardada, con lo que escribió el registro si lo hay. */
 export const registroDe = (o: Registro): Registro => {
   const registro: Registro = {
@@ -259,8 +270,10 @@ export interface TrasAusencia {
  * fecha no se mueve aunque la limpieza dé otras bandas, y no hay hecho salvo si vuelve a tener
  * ficha. La primera vez que se guarda la huella de una ficha, sus bandas de antes se comparan con
  * la limpieza de hoy (`bandaAlDia`). La primera ficha de una estación base nueva tampoco mueve la
- * fecha, que es la de su alta. Ni la huella ni las bandas ni las medidas miran el orden de las
- * filas, que el registro cambia de una petición a otra.
+ * fecha, que es la de su alta. Tampoco la mueve leer por primera vez las medidas bajo umbral que el
+ * registro ya publicaba (`huellaSinBajoUmbral`): se publican, con un hecho sin cambio. Ni la huella
+ * ni las bandas ni las medidas miran el orden de las filas, que el registro cambia de una petición
+ * a otra.
  */
 export const trasFicha = (
   previa: ObservacionGuardada,
@@ -287,7 +300,9 @@ export const trasFicha = (
     previa.medidasDeExposicion !== undefined ||
     previa.fichaLeidaEn !== null ||
     previa.bandas.length > 0;
-  const cambia = conocida && !crudaIgual && !limpiasIguales;
+  const primerasBajoUmbral =
+    cruda !== undefined && previa.huellaDeFicha === huellaSinBajoUmbral(cruda);
+  const cambia = conocida && !crudaIgual && !limpiasIguales && !primerasBajoUmbral;
   const vuelve = previa.sinFichaEnRegistro !== undefined;
   const hecho: HechoNuevo | undefined =
     crudaIgual && !vuelve

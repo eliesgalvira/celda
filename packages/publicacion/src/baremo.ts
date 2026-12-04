@@ -14,7 +14,11 @@ import {
   UNO_POR_CIENTO_DEL_NIVEL,
   type ZonaDelBaremo,
 } from "@celda/dominio/baremo";
-import { claveDeMedida, type MedidaDeExposicion } from "@celda/dominio/exposicion";
+import {
+  claveDeMedida,
+  type MedidaDeExposicion,
+  type ValorDeMedida,
+} from "@celda/dominio/exposicion";
 import type { Ficha } from "@celda/dominio/ficha";
 import { leerLoteDeProvincia } from "@celda/dominio/provincias";
 import * as Arr from "effect/Array";
@@ -84,15 +88,27 @@ export const medidasDeFichas = (fichas: ReadonlyArray<Ficha>): ReadonlyArray<Med
     }));
   });
 
-/** Los valores de las medidas de unas fichas, en µW/cm², también de las fichas sin provincia. */
-export const valoresDeFichas = (fichas: ReadonlyArray<Ficha>): ReadonlyArray<number> =>
-  fichas.flatMap((ficha) => medidasUnicasDe(ficha).map((medida) => medida.microvatiosPorCm2));
+/** Los valores de las medidas de unas fichas, también de las fichas sin provincia. */
+export const valoresDeFichas = (fichas: ReadonlyArray<Ficha>): ReadonlyArray<ValorDeMedida> =>
+  fichas.flatMap(medidasUnicasDe);
 
-/** Las medidas de toda España, con los valores de todas sus fichas (`valoresDeFichas`). */
-export const medidasDeEspana = (valores: ReadonlyArray<number>): MedidasDeEspana => ({
+/**
+ * Las medidas de toda España, con los valores de todas sus fichas (`valoresDeFichas`). De una bajo
+ * umbral solo se sabe que es menor que él: no llega al 1 % si el umbral no lo pasa, y nunca es la
+ * más alta.
+ */
+export const medidasDeEspana = (valores: ReadonlyArray<ValorDeMedida>): MedidasDeEspana => ({
   medidas: valores.length,
-  bajoElUnoPorCiento: valores.filter((valor) => valor < UNO_POR_CIENTO_DEL_NIVEL).length,
-  maxima: valores.reduce((mayor, valor) => Math.max(mayor, valor), 0),
+  bajoElUnoPorCiento: valores.filter(({ microvatiosPorCm2, bajoUmbral }) =>
+    bajoUmbral === true
+      ? microvatiosPorCm2 <= UNO_POR_CIENTO_DEL_NIVEL
+      : microvatiosPorCm2 < UNO_POR_CIENTO_DEL_NIVEL,
+  ).length,
+  maxima: valores.reduce(
+    (mayor, { microvatiosPorCm2, bajoUmbral }) =>
+      bajoUmbral === true ? mayor : Math.max(mayor, microvatiosPorCm2),
+    0,
+  ),
 });
 
 const sumaDeDesviaciones = (puntos: ReadonlyArray<PuntoDeMedida>, recta: RectaDelBaremo): number =>
