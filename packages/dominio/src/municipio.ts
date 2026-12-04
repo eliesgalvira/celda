@@ -1,8 +1,10 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { Coordenada, distanciaMetros } from "./area.ts";
-import { type Anillo, dentroDelPoligono, type Poligono } from "./barrio.ts";
+import type { Anillo, Poligono } from "./barrio.ts";
 import { aPlano } from "./plano.ts";
+import { cortaElLado } from "./poligono.ts";
 import { FuenteDePoblacion } from "./poblacion.ts";
 
 /**
@@ -72,6 +74,65 @@ export const Territorio = Schema.Struct({
 });
 export type Territorio = typeof Territorio.Type;
 
+/**
+ * Un arco escrito como texto: enteros en base diez separados por un espacio. Así van los de toda
+ * España en `municipios.json`: son tres millones de números, y como listas, importar el fichero
+ * costaba a las pruebas y a los empaquetadores un literal por número, más de 2 GB de memoria.
+ */
+const TextoDeArco = Schema.String.pipe(Schema.check(Schema.isPattern(/^(?:-?\d+(?: -?\d+)*)?$/u)));
+
+/** Los números de un `TextoDeArco`, sin crear una cadena por número. */
+const numerosDe = (texto: string): Int32Array<ArrayBuffer> => {
+  if (texto === "") return new Int32Array(0);
+  let cuantos = 1;
+  for (let k = 0; k < texto.length; k++) if (texto.charCodeAt(k) === 32) cuantos += 1;
+  const numeros = new Int32Array(cuantos);
+  let n = 0;
+  let valor = 0;
+  let negativo = false;
+  for (let k = 0; k <= texto.length; k++) {
+    const letra = k < texto.length ? texto.charCodeAt(k) : 32;
+    if (letra === 32) {
+      numeros[n] = negativo ? -valor : valor;
+      n += 1;
+      valor = 0;
+      negativo = false;
+    } else if (letra === 45) {
+      negativo = true;
+    } else {
+      valor = valor * 10 + (letra - 48);
+    }
+  }
+  return numeros;
+};
+
+const ArcoEnTexto = TextoDeArco.pipe(
+  Schema.decodeTo(
+    Schema.Array(Schema.Int),
+    SchemaTransformation.transform({
+      decode: (texto: string): ReadonlyArray<number> => [...numerosDe(texto)],
+      encode: (arco: ReadonlyArray<number>): string => arco.join(" "),
+    }),
+  ),
+);
+
+/** Un arco, como lista de números o como texto: los dos se leen igual. */
+const Arco = Schema.Union([Schema.Array(Schema.Int), ArcoEnTexto]);
+
+/**
+ * Un arco escrito como texto y leído a enteros de 32 bits, que ocupan la mitad que una lista y no
+ * cuentan en el montón de V8.
+ */
+const ArcoCompacto = TextoDeArco.pipe(
+  Schema.decodeTo(
+    Schema.instanceOf(Int32Array),
+    SchemaTransformation.transform({
+      decode: numerosDe,
+      encode: (arco: Int32Array<ArrayBuffer>): string => arco.join(" "),
+    }),
+  ),
+);
+
 /** Los límites de todos los recintos de España, simplificados y con su fuente. */
 export const LimitesDeMunicipios = Schema.Struct({
   fuente: FuenteDeMunicipios,
@@ -86,9 +147,25 @@ export const LimitesDeMunicipios = Schema.Struct({
    * Los arcos, cada uno como `[x0, y0, dx1, dy1, …]`: el primer vértice y la diferencia de cada
    * uno con el anterior, en enteros de `1 / unidadesPorGrado` grados, longitud antes que latitud.
    */
-  arcos: Schema.Array(Schema.Array(Schema.Int)),
+  arcos: Schema.Array(Arco),
 });
 export type LimitesDeMunicipios = typeof LimitesDeMunicipios.Type;
+
+/**
+ * Los límites de toda España tal como los lee la publicación de `municipios.json`, con los arcos
+ * compactos. Solo sirven para `indexarMunicipios`: la ingesta nocturna corre con el montón de V8
+ * limitado a 512 MB, y los arcos como listas de números ocupaban decenas de megas de él.
+ */
+export const LimitesCompactos = Schema.Struct({
+  ...LimitesDeMunicipios.fields,
+  arcos: Schema.Array(ArcoCompacto),
+});
+export type LimitesCompactos = typeof LimitesCompactos.Type;
+
+/** Lo que `indexarMunicipios` usa de unos límites: de cada arco, sus números y cuántos son. */
+export interface LimitesParaIndexar extends Omit<LimitesDeMunicipios, "arcos"> {
+  readonly arcos: ReadonlyArray<ArrayLike<number>>;
+}
 
 /** De dónde salen las capitales: lo que hay que citar en una obra derivada del IGN. */
 export const FuenteDeCapitales = Schema.Struct({
@@ -142,8 +219,9 @@ export const Lugar = Schema.Struct({
 export type Lugar = typeof Lugar.Type;
 
 /**
- * Hasta dónde se busca el municipio de un punto que no cae en ninguno. La costa simplificada a
- * 50 m deja en el mar emplazamientos que están en el puerto o en el paseo marítimo.
+ * Hasta dónde se busca el municipio de un punto que no cae en ninguno. La costa de los límites
+ * deja en el mar emplazamientos que están en un muelle o en un espigón: en el listado de
+ * Barcelona del 28/09/2026, dos del puerto, también con los límites a 2 m.
  */
 export const DISTANCIA_A_LA_COSTA_METROS = 200;
 
@@ -157,8 +235,9 @@ const claveDeCelda = (columna: number, fila: number): number => (columna + 4000)
 
 /**
  * Los límites listos para preguntar en qué municipio cae un punto: una rejilla de celdas de
- * 0,1° con los recintos que llegan a cada una. Los anillos de un recinto se reconstruyen la
- * primera vez que hacen falta, así que el índice de toda España ocupa poco hasta que se usa.
+ * 0,1° con los recintos que llegan a cada una. Si un punto cae en un recinto se mira arco a
+ * arco, sin reconstruir sus anillos, y los vértices de un arco solo se leen cuando el punto cae
+ * en su caja: el índice de toda España ocupa poco aunque se use con decenas de miles de puntos.
  */
 export interface IndiceDeMunicipios {
   readonly fuente: FuenteDeMunicipios;
@@ -168,30 +247,88 @@ export interface IndiceDeMunicipios {
   readonly cajas: Float64Array;
   /** Por celda, los recintos cuya caja, con el margen de la costa, llega a ella. */
   readonly rejilla: ReadonlyMap<number, ReadonlyArray<number>>;
-  /** Los polígonos de un recinto, en grados. */
+  /**
+   * Los polígonos de un recinto, en grados, para dibujarlo o recorrer su borde. Se reconstruyen
+   * la primera vez que se piden y se guardan.
+   */
   readonly poligonosDe: (territorio: number) => ReadonlyArray<Poligono>;
+  /**
+   * Si el punto cae en el recinto: en el anillo exterior de alguno de sus polígonos y fuera de
+   * sus agujeros, con la regla de bordes de `dentroDelPoligono`.
+   */
+  readonly contiene: (territorio: number, punto: Coordenada) => boolean;
+  /**
+   * Los metros de un punto al borde del recinto, si no pasan de `tope`. Si pasan, lo que da es
+   * mayor que `tope`, pero puede no ser la distancia: los arcos lejanos no se recorren.
+   */
+  readonly metrosAlBorde: (territorio: number, punto: Coordenada, tope: number) => number;
+  /**
+   * Pasa a `visitar` cada vértice del anillo exterior de cada polígono del recinto, sin
+   * reconstruir los anillos. Los vértices donde se juntan dos arcos llegan dos veces.
+   */
+  readonly recorrerExterior: (
+    territorio: number,
+    visitar: (longitud: number, latitud: number) => void,
+  ) => void;
 }
 
-/** La caja de un arco sin reconstruir sus vértices. */
-const cajaDelArco = (arco: ReadonlyArray<number>, porGrado: number): readonly number[] => {
+/** Cuántos números se guardan de cada arco: su caja y la latitud de sus dos extremos. */
+const POR_ARCO = 6;
+
+/**
+ * La caja de cada arco, oeste, sur, este y norte, y la latitud de su primer vértice y del último,
+ * en grados y sin reconstruir sus vértices: `POR_ARCO` números seguidos por arco.
+ */
+const cajasDeLosArcos = (
+  arcos: ReadonlyArray<ArrayLike<number>>,
+  porGrado: number,
+): Float64Array => {
+  const cajas = new Float64Array(arcos.length * POR_ARCO);
+  for (const [i, arco] of arcos.entries()) {
+    let x = 0;
+    let y = 0;
+    let oeste = Infinity;
+    let sur = Infinity;
+    let este = -Infinity;
+    let norte = -Infinity;
+    for (let k = 0; k + 1 < arco.length; k += 2) {
+      x += arco[k] ?? 0;
+      y += arco[k + 1] ?? 0;
+      oeste = Math.min(oeste, x);
+      este = Math.max(este, x);
+      sur = Math.min(sur, y);
+      norte = Math.max(norte, y);
+    }
+    cajas.set(
+      [
+        oeste / porGrado,
+        sur / porGrado,
+        este / porGrado,
+        norte / porGrado,
+        (arco[1] ?? 0) / porGrado,
+        y / porGrado,
+      ],
+      i * POR_ARCO,
+    );
+  }
+  return cajas;
+};
+
+/** Los vértices de un arco en grados, seguidos: `[x0, y0, x1, y1, …]`. */
+const gradosDelArco = (arco: ArrayLike<number>, porGrado: number): Float64Array => {
+  const grados = new Float64Array(arco.length);
   let x = 0;
   let y = 0;
-  let oeste = Infinity;
-  let sur = Infinity;
-  let este = -Infinity;
-  let norte = -Infinity;
   for (let k = 0; k + 1 < arco.length; k += 2) {
     x += arco[k] ?? 0;
     y += arco[k + 1] ?? 0;
-    oeste = Math.min(oeste, x);
-    este = Math.max(este, x);
-    sur = Math.min(sur, y);
-    norte = Math.max(norte, y);
+    grados[k] = x / porGrado;
+    grados[k + 1] = y / porGrado;
   }
-  return [oeste / porGrado, sur / porGrado, este / porGrado, norte / porGrado];
+  return grados;
 };
 
-const verticesDelArco = (arco: ReadonlyArray<number>, porGrado: number): Anillo => {
+const verticesDelArco = (arco: ArrayLike<number>, porGrado: number): Anillo => {
   const vertices: Array<readonly [number, number]> = [];
   let x = 0;
   let y = 0;
@@ -225,22 +362,22 @@ export const anilloDeArcos = (
 
 /**
  * Prepara los límites para `municipioDelPunto`. Recorre los arcos una vez para sacar la caja de
- * cada recinto; los vértices se reconstruyen después, recinto a recinto, cuando hacen falta.
+ * cada arco y de cada recinto; los vértices se leen después, arco a arco, cuando hacen falta.
  */
-export const indexarMunicipios = (limites: LimitesDeMunicipios): IndiceDeMunicipios => {
+export const indexarMunicipios = (limites: LimitesParaIndexar): IndiceDeMunicipios => {
   const porGrado = limites.unidadesPorGrado;
-  const cajasDeArcos = limites.arcos.map((arco) => cajaDelArco(arco, porGrado));
+  const deArcos = cajasDeLosArcos(limites.arcos, porGrado);
   const cajas = new Float64Array(limites.territorios.length * 4);
   const rejilla = new Map<number, Array<number>>();
   for (const [i, territorio] of limites.territorios.entries()) {
     let [oeste, sur, este, norte] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const poligono of territorio.poligonos) {
       for (const referencia of poligono[0] ?? []) {
-        const [o = 0, s = 0, e = 0, n = 0] = cajasDeArcos[arcoDe(referencia)] ?? [];
-        oeste = Math.min(oeste, o);
-        sur = Math.min(sur, s);
-        este = Math.max(este, e);
-        norte = Math.max(norte, n);
+        const k = arcoDe(referencia) * POR_ARCO;
+        oeste = Math.min(oeste, deArcos[k] ?? Infinity);
+        sur = Math.min(sur, deArcos[k + 1] ?? Infinity);
+        este = Math.max(este, deArcos[k + 2] ?? -Infinity);
+        norte = Math.max(norte, deArcos[k + 3] ?? -Infinity);
       }
     }
     cajas.set([oeste, sur, este, norte], i * 4);
@@ -283,26 +420,72 @@ export const indexarMunicipios = (limites: LimitesDeMunicipios): IndiceDeMunicip
     return poligonos;
   };
 
-  return {
-    fuente: limites.fuente,
-    provincias: new Map(limites.provincias.map((p) => [p.codigo, p])),
-    territorios: limites.territorios,
-    cajas,
-    rejilla,
-    poligonosDe,
+  const gradosLeidos = new Map<number, Float64Array>();
+  const gradosDe = (arco: number): Float64Array => {
+    let grados = gradosLeidos.get(arco);
+    if (grados === undefined) {
+      grados = gradosDelArco(limites.arcos[arco] ?? [], porGrado);
+      gradosLeidos.set(arco, grados);
+    }
+    return grados;
   };
-};
+  /**
+   * Si un rayo hacia el este desde el punto corta el anillo un número impar de veces. Los lados
+   * del anillo son los de sus arcos, y cortar un lado no depende del sentido en que se recorra,
+   * así que se cuenta arco a arco: dos recintos vecinos cuentan lo mismo en el arco que comparten.
+   */
+  const enElAnillo = (referencias: ReadonlyArray<number>, x: number, y: number): boolean => {
+    let dentro = false;
+    for (const referencia of referencias) {
+      const arco = arcoDe(referencia);
+      const k = arco * POR_ARCO;
+      // Ningún lado pasa por la latitud del punto, o todos quedan al oeste: no corta ninguno.
+      if ((deArcos[k + 1] ?? 0) > y || (deArcos[k + 3] ?? 0) <= y || (deArcos[k + 2] ?? 0) < x) {
+        continue;
+      }
+      if ((deArcos[k] ?? 0) > x) {
+        // Todo el arco queda al este: el rayo corta cada lado que pasa por su latitud, y son
+        // impares si los dos extremos del arco quedan uno a cada lado de ella.
+        if ((deArcos[k + 4] ?? 0) > y !== (deArcos[k + 5] ?? 0) > y) dentro = !dentro;
+        continue;
+      }
+      const v = gradosDe(arco);
+      for (let n = 2; n + 1 < v.length; n += 2) {
+        if (cortaElLado(x, y, v[n] ?? 0, v[n + 1] ?? 0, v[n - 2] ?? 0, v[n - 1] ?? 0)) {
+          dentro = !dentro;
+        }
+      }
+    }
+    return dentro;
+  };
+  const contiene = (territorio: number, { longitud, latitud }: Coordenada): boolean => {
+    for (const [exterior, ...agujeros] of limites.territorios[territorio]?.poligonos ?? []) {
+      if (
+        exterior !== undefined &&
+        enElAnillo(exterior, longitud, latitud) &&
+        !agujeros.some((agujero) => enElAnillo(agujero, longitud, latitud))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
 
-/** Distancia en metros de `punto` al borde más cercano de unos polígonos. */
-const distanciaAlBorde = (punto: Coordenada, poligonos: ReadonlyArray<Poligono>): number => {
-  let minima = Infinity;
-  for (const poligono of poligonos) {
-    for (const anillo of poligono) {
-      for (let i = 0, j = anillo.length - 1; i < anillo.length; j = i, i++) {
-        const [xi = 0, yi = 0] = anillo[i] ?? [];
-        const [xj = 0, yj = 0] = anillo[j] ?? [];
-        const a = aPlano(punto, { longitud: xi, latitud: yi });
-        const b = aPlano(punto, { longitud: xj, latitud: yj });
+  const metrosAlBorde = (territorio: number, punto: Coordenada, tope: number): number => {
+    let minima = Infinity;
+    for (const referencia of (limites.territorios[territorio]?.poligonos ?? []).flat(2)) {
+      const arco = arcoDe(referencia);
+      const k = arco * POR_ARCO;
+      // Lo más cerca que puede quedar el arco: el punto de su caja más cercano.
+      const deLaCaja = aPlano(punto, {
+        longitud: Math.max(deArcos[k] ?? 0, Math.min(deArcos[k + 2] ?? 0, punto.longitud)),
+        latitud: Math.max(deArcos[k + 1] ?? 0, Math.min(deArcos[k + 3] ?? 0, punto.latitud)),
+      });
+      if (Math.hypot(deLaCaja.este, deLaCaja.norte) > tope) continue;
+      const v = gradosDe(arco);
+      for (let n = 2; n + 1 < v.length; n += 2) {
+        const a = aPlano(punto, { longitud: v[n] ?? 0, latitud: v[n + 1] ?? 0 });
+        const b = aPlano(punto, { longitud: v[n - 2] ?? 0, latitud: v[n - 1] ?? 0 });
         const dx = b.este - a.este;
         const dy = b.norte - a.norte;
         const largo = dx * dx + dy * dy;
@@ -310,8 +493,29 @@ const distanciaAlBorde = (punto: Coordenada, poligonos: ReadonlyArray<Poligono>)
         minima = Math.min(minima, Math.hypot(a.este + t * dx, a.norte + t * dy));
       }
     }
-  }
-  return minima;
+    return minima;
+  };
+
+  const recorrerExterior: IndiceDeMunicipios["recorrerExterior"] = (territorio, visitar) => {
+    for (const [exterior = []] of limites.territorios[territorio]?.poligonos ?? []) {
+      for (const referencia of exterior) {
+        const v = gradosDe(arcoDe(referencia));
+        for (let n = 0; n + 1 < v.length; n += 2) visitar(v[n] ?? 0, v[n + 1] ?? 0);
+      }
+    }
+  };
+
+  return {
+    fuente: limites.fuente,
+    provincias: new Map(limites.provincias.map((p) => [p.codigo, p])),
+    territorios: limites.territorios,
+    cajas,
+    rejilla,
+    poligonosDe,
+    contiene,
+    metrosAlBorde,
+    recorrerExterior,
+  };
 };
 
 /** Dónde cae un emplazamiento: su municipio y su provincia. */
@@ -359,17 +563,14 @@ export const municipioDelPunto = (punto: Coordenada, indice: IndiceDeMunicipios)
       claveDeCelda(Math.floor(punto.longitud / LADO_CELDA), Math.floor(punto.latitud / LADO_CELDA)),
     ) ?? [];
   for (const territorio of candidatos) {
-    if (
-      enLaCaja(indice, territorio, punto) &&
-      indice.poligonosDe(territorio).some((poligono) => dentroDelPoligono(punto, poligono))
-    ) {
+    if (enLaCaja(indice, territorio, punto) && indice.contiene(territorio, punto)) {
       return asignacionDe(indice, territorio);
     }
   }
   let cercano: number | undefined;
   let distancia = DISTANCIA_A_LA_COSTA_METROS;
   for (const territorio of candidatos) {
-    const metros = distanciaAlBorde(punto, indice.poligonosDe(territorio));
+    const metros = indice.metrosAlBorde(territorio, punto, DISTANCIA_A_LA_COSTA_METROS);
     if (metros < distancia || (metros === distancia && cercano === undefined)) {
       cercano = territorio;
       distancia = metros;

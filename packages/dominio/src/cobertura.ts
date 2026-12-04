@@ -104,8 +104,9 @@ const cuadrosCalculados = new Map<string, ReadonlyMap<string, ReadonlySet<Cuadro
 /**
  * Los cuadros con datos que toca cada provincia: los que tienen algún vértice de sus límites o
  * alguna esquina dentro de ella. Un recinto que cabe en un solo cuadro no hace falta recorrerlo.
- * Los límites están simplificados a 50 m, así que un cuadro que la provincia solo roza a menos de
- * eso puede quedar fuera. Con los límites de toda España se calcula una vez por huella.
+ * Los límites están simplificados (a 2 m los de toda España), así que un cuadro que la provincia
+ * solo roza a menos de eso puede quedar fuera. Con los límites de toda España se calcula una vez
+ * por huella.
  */
 export const cuadrosDeProvincias = (
   indice: IndiceDeMunicipios,
@@ -137,11 +138,9 @@ export const cuadrosDeProvincias = (
       anotar(provincia, suroeste);
       continue;
     }
-    for (const poligono of indice.poligonosDe(i)) {
-      for (const [longitud = 0, latitud = 0] of poligono[0] ?? []) {
-        anotar(provincia, cuadroDe({ longitud, latitud }));
-      }
-    }
+    indice.recorrerExterior(i, (longitud, latitud) => {
+      anotar(provincia, cuadroDe({ longitud, latitud }));
+    });
   }
   // Un cuadro entero dentro de un recinto grande no tiene vértices: se mira por sus esquinas.
   for (const cuadro of conDatos) {

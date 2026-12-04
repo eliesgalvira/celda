@@ -1,9 +1,12 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { dentroDelPoligono } from "./barrio.ts";
 import {
   indexarMunicipios,
-  type LimitesDeMunicipios,
+  LimitesCompactos,
+  LimitesDeMunicipios,
   lugarDelPunto,
   municipioDelPunto,
   municipiosConHabitantes,
@@ -11,6 +14,7 @@ import {
   RADIO_DEL_NUCLEO_METROS,
   type Territorio,
 } from "./municipio.ts";
+import { aPlano } from "./plano.ts";
 
 const POR_GRADO = 100_000;
 
@@ -113,6 +117,48 @@ const codigos = (longitud: number, latitud: number) => {
   return [municipio?.codigo, provincia?.codigo];
 };
 
+const leer = Schema.decodeUnknownResult(LimitesDeMunicipios);
+const leerCompactos = Schema.decodeUnknownResult(LimitesCompactos);
+
+describe("arcos de los límites", () => {
+  it("un arco escrito como texto se lee igual que como lista de números", () => {
+    const enTexto = leer({ ...LIMITES, arcos: LIMITES.arcos.map((arco) => arco.join(" ")) });
+    assert.deepStrictEqual(Result.getOrThrow(enTexto), LIMITES);
+    assert.deepStrictEqual(
+      Result.getOrThrow(leer({ ...LIMITES, arcos: ["", "-3 0 12 -7"] })).arcos,
+      [[], [-3, 0, 12, -7]],
+    );
+  });
+
+  it("un texto que no son enteros separados por un espacio no es un arco", () => {
+    for (const malo of ["1 2 x", "1  2", "1.5 2", " 1 2", "1 2 ", "1e3 2", "0x10 2", "1 - 2"]) {
+      assert.isTrue(Result.isFailure(leer({ ...LIMITES, arcos: [malo] })), `«${malo}»`);
+      assert.isTrue(Result.isFailure(leerCompactos({ ...LIMITES, arcos: [malo] })), `«${malo}»`);
+    }
+  });
+
+  it("los arcos compactos son los mismos números, y con ellos cada punto cae donde caía", () => {
+    const compactos = Result.getOrThrow(
+      leerCompactos({
+        ...LIMITES,
+        arcos: LIMITES.arcos.map((arco) => arco.join(" ")),
+      }),
+    );
+    assert.deepStrictEqual(
+      compactos.arcos.map((arco) => [...arco]),
+      LIMITES.arcos.map((arco) => [...arco]),
+    );
+    assert.instanceOf(compactos.arcos[0], Int32Array);
+    const indice = indexarMunicipios(compactos);
+    for (let i = -4; i <= 144; i += 3) {
+      for (let j = -4; j <= 48; j += 3) {
+        const lugar = punto(2 + i * 0.0005, 41 + j * 0.0005);
+        assert.deepStrictEqual(lugarDelPunto(lugar, indice), lugarDelPunto(lugar, INDICE));
+      }
+    }
+  });
+});
+
 describe("municipio y provincia de un punto", () => {
   it("un punto dentro de un municipio cae en él y en su provincia", () => {
     assert.deepStrictEqual(codigos(2.005, 41.01), ["08001", "08"]);
@@ -153,6 +199,72 @@ describe("municipio y provincia de un punto", () => {
         codigos(x, y)[0],
       );
     }
+  });
+
+  it("mirar arco a arco da lo mismo que reconstruir los anillos, también sobre los vértices", () => {
+    // Una malla que pasa por los vértices y los límites de los recintos de prueba y por fuera.
+    let dentroDeAlguno = 0;
+    for (let i = -4; i <= 144; i++) {
+      for (let j = -4; j <= 48; j++) {
+        const lugar = punto(2 + i * 0.0005, 41 + j * 0.0005);
+        for (const k of LIMITES.territorios.keys()) {
+          const conAnillos = INDICE.poligonosDe(k).some((poligono) =>
+            dentroDelPoligono(lugar, poligono),
+          );
+          assert.strictEqual(INDICE.contiene(k, lugar), conAnillos, `recinto ${k}, (${i}, ${j})`);
+          if (conAnillos) dentroDeAlguno += 1;
+        }
+      }
+    }
+    assert.isAbove(dentroDeAlguno, 1000);
+  });
+
+  it("recorrer el exterior de un recinto da los vértices de sus anillos exteriores", () => {
+    for (const k of LIMITES.territorios.keys()) {
+      const recorridos = new Set<string>();
+      INDICE.recorrerExterior(k, (longitud, latitud) => recorridos.add(`${longitud} ${latitud}`));
+      const deLosAnillos = new Set(
+        INDICE.poligonosDe(k).flatMap(([exterior = []]) => exterior.map(([x, y]) => `${x} ${y}`)),
+      );
+      assert.deepStrictEqual(recorridos, deLosAnillos, `recinto ${k}`);
+    }
+  });
+
+  it("los metros al borde de un recinto son los de su lado más cercano, agujeros incluidos", () => {
+    /** Lo mismo, lado a lado sobre los anillos reconstruidos. */
+    const conAnillos = (k: number, lugar: { longitud: number; latitud: number }) => {
+      let minima = Infinity;
+      for (const anillo of INDICE.poligonosDe(k).flat()) {
+        for (const [i, [x1, y1]] of anillo.entries()) {
+          const [x2, y2] = anillo[(i + 1) % anillo.length] ?? [x1, y1];
+          const a = aPlano(lugar, { longitud: x1, latitud: y1 });
+          const b = aPlano(lugar, { longitud: x2, latitud: y2 });
+          const [dx, dy] = [b.este - a.este, b.norte - a.norte];
+          const largo = dx * dx + dy * dy;
+          const t =
+            largo === 0 ? 0 : Math.max(0, Math.min(1, -(a.este * dx + a.norte * dy) / largo));
+          minima = Math.min(minima, Math.hypot(a.este + t * dx, a.norte + t * dy));
+        }
+      }
+      return minima;
+    };
+    let cerca = 0;
+    for (let i = -4; i <= 144; i += 2) {
+      for (let j = -4; j <= 48; j += 2) {
+        const lugar = punto(2 + i * 0.0005, 41 + j * 0.0005);
+        for (const k of LIMITES.territorios.keys()) {
+          const esperados = conAnillos(k, lugar);
+          const metros = INDICE.metrosAlBorde(k, lugar, 200);
+          if (esperados <= 200) {
+            assert.closeTo(metros, esperados, 1e-6, `recinto ${k}, (${i}, ${j})`);
+            cerca += 1;
+          } else {
+            assert.isAbove(metros, 200, `recinto ${k}, (${i}, ${j})`);
+          }
+        }
+      }
+    }
+    assert.isAbove(cerca, 500);
   });
 
   it("un territorio compartido no tiene municipio, pero sí la provincia del territorio", () => {
