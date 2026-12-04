@@ -112,7 +112,8 @@ export const cuadrosDeProvincias = (
   indice: IndiceDeMunicipios,
   conDatos: ReadonlySet<Cuadro> = CUADROS_CON_DATOS,
 ): ReadonlyMap<string, ReadonlySet<Cuadro>> => {
-  const clave = `${indice.fuente.huella}:${indice.territorios.length}`;
+  const huellasInteriores = (indice.fuente.interiores ?? []).map((f) => f.huella).join(",");
+  const clave = `${indice.fuente.huella}:${huellasInteriores}:${indice.territorios.length}`;
   const guardados = conDatos === CUADROS_CON_DATOS ? cuadrosCalculados.get(clave) : undefined;
   if (guardados !== undefined) return guardados;
   const porProvincia = new Map<string, Set<Cuadro>>();

@@ -568,13 +568,16 @@ const alReves = (anillo: ReadonlyArray<number>): AnilloEntero => {
 
 /**
  * Los polígonos de un recinto a partir de sus anillos: cada agujero va al menor de los anillos
- * exteriores que lo contienen. Van del mayor al menor. Las caras dejan los anillos exteriores
- * girando a la izquierda y los agujeros a la derecha; `aLaIzquierda` dice si se quedan así o
- * todos al revés.
+ * exteriores que lo contienen. Van del mayor al menor. Comprueba además que, entre los anillos
+ * exteriores de todos los recintos (`todosLosExteriores`), el menor que contiene cada agujero sea
+ * de este mismo recinto: así un enclave de otro recinto no puede quedarse encima de un agujero
+ * ajeno. Las caras dejan los anillos exteriores girando a la izquierda y los agujeros a la derecha;
+ * `aLaIzquierda` dice si se quedan así o todos al revés.
  */
 const poligonosDe = (
   codigo: string,
   anillos: ReadonlyArray<Anillo>,
+  todosLosExteriores: ReadonlyArray<{ readonly codigo: string; readonly anillo: Anillo }>,
   aLaIzquierda: boolean,
 ): ReadonlyArray<ReadonlyArray<AnilloEntero>> => {
   const exteriores = anillos
@@ -583,11 +586,20 @@ const poligonosDe = (
   const poligonos = exteriores.map((exterior) => [exterior.vertices]);
   for (const agujero of anillos) {
     if (agujero.area > 0n) continue;
-    const donde = exteriores.findIndex(
-      (exterior) =>
-        exterior.area > valorAbsoluto(agujero.area) && contieneElAgujero(exterior, agujero),
+    const tamano = valorAbsoluto(agujero.area);
+    const menor = todosLosExteriores.find(
+      (exterior) => exterior.anillo.area > tamano && contieneElAgujero(exterior.anillo, agujero),
     );
-    if (agujero.area === 0n || donde === -1) {
+    if (agujero.area === 0n || menor === undefined) {
+      throw new Error(`${codigo} tiene un anillo sin área o un agujero fuera de sus polígonos`);
+    }
+    if (menor.codigo !== codigo) {
+      throw new Error(`${codigo} tiene un agujero dentro de ${menor.codigo}`);
+    }
+    const donde = exteriores.findIndex(
+      (exterior) => exterior.area > tamano && contieneElAgujero(exterior, agujero),
+    );
+    if (donde === -1) {
       throw new Error(`${codigo} tiene un anillo sin área o un agujero fuera de sus polígonos`);
     }
     poligonos[donde]?.push(agujero.vertices);
@@ -655,16 +667,26 @@ const contornoDe = (
     media % 2 === 0 ? todas[media >> 1]?.derecha : todas[media >> 1]?.izquierda;
 
   // Cada cara del primer reparto es del territorio si alguna de sus líneas dice que es de uno de
-  // sus recintos, o si es un hueco entre ellos: de nadie, cerrada y con el territorio alrededor.
+  // sus recintos, o si es un hueco entre ellos: de nadie, cerrada, con el territorio alrededor y
+  // sin ninguna otra componente dentro (como un recinto del resto metido en un agujero).
   const caras = carasDe(todas);
+  const positivas = caras.filter((cara) => cara.anillo.area > 0n);
   const caraDe = new Int32Array(todas.length * 2);
   let area = 0n;
   let huecos = 0;
   let solapes = 0;
   const delTerritorio = caras.map((cara, n) => {
     for (const media of cara.medias) caraDe[media] = n;
-    const hueco =
+    const candidatoAHueco =
       esDeFuera(cara) && cara.anillo.area > 0n && cara.medias.every((m) => esSuyo(alOtroLado(m)));
+    const hueco =
+      candidatoAHueco &&
+      !positivas.some(
+        (otra) =>
+          otra !== cara &&
+          otra.anillo.area < cara.anillo.area &&
+          contieneElAgujero(cara.anillo, otra.anillo),
+      );
     const suya = hueco || [...cara.codigos].some(esSuyo);
     if (suya) area += cara.anillo.area;
     if (hueco) huecos += 1;
@@ -1002,9 +1024,16 @@ const recintosDe = (
     if (lista === undefined) anillos.set(codigo, [anillo]);
     else lista.push(anillo);
   }
+  const todosLosExteriores = [...anillos.entries()]
+    .flatMap(([codigo, lista]) =>
+      lista.filter((anillo) => anillo.area > 0n).map((anillo) => ({ codigo, anillo })),
+    )
+    .toSorted((a, b) =>
+      a.anillo.area < b.anillo.area ? -1 : a.anillo.area > b.anillo.area ? 1 : 0,
+    );
   return codigos.toSorted().map((codigo) => ({
     codigo,
-    poligonos: poligonosDe(codigo, anillos.get(codigo) ?? [], aLaIzquierda),
+    poligonos: poligonosDe(codigo, anillos.get(codigo) ?? [], todosLosExteriores, aLaIzquierda),
   }));
 };
 

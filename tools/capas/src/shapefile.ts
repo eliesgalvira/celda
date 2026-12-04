@@ -31,8 +31,11 @@ const leerFormas = (shp: Uint8Array): ReadonlyArray<AnillosDeForma> => {
   let k = CABECERA;
   while (k + 8 <= shp.length) {
     const registro = k + 8;
-    const fin = registro + datos.getInt32(k + 4, false) * 2;
-    if (fin > shp.length) throw new Error(`la forma ${formas.length + 1} está cortada`);
+    const largoPalabras = datos.getInt32(k + 4, false);
+    const fin = registro + largoPalabras * 2;
+    if (largoPalabras < 2 || fin > shp.length) {
+      throw new Error(`la forma ${formas.length + 1} está cortada`);
+    }
     const tipo = datos.getInt32(registro, true);
     if (tipo === NULA) {
       formas.push([]);
@@ -53,6 +56,9 @@ const leerFormas = (shp: Uint8Array): ReadonlyArray<AnillosDeForma> => {
         const anillo = new Float64Array((hasta - desde) * 2);
         for (let n = 0; n < anillo.length; n++) {
           anillo[n] = datos.getFloat64(dondePuntos + 16 * desde + 8 * n, true);
+        }
+        if (anillo[0] !== anillo[anillo.length - 2] || anillo[1] !== anillo[anillo.length - 1]) {
+          throw new Error(`la forma ${formas.length + 1} tiene un anillo sin cerrar`);
         }
         anillos.push(anillo);
       }

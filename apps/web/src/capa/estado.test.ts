@@ -102,7 +102,7 @@ describe("estado de la capa", () => {
           texto:
             "Obra derivada de Divisions administratives ene 2026, Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0",
           enlace: FUENTE_DEL_ICGC.enlace,
-          detalle: "Límites entre municipios, de Institut Cartogràfic i Geològic de Catalunya",
+          detalle: "Límites entre municipios (Institut Cartogràfic i Geològic de Catalunya)",
         },
       ],
     );

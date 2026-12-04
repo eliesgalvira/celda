@@ -51,8 +51,8 @@ export interface Tabla {
 
 /**
  * De dónde salen el límite, el área y los habitantes de la zona: un barrio de Barcelona, con los
- * límites y el padrón del Ayuntamiento, o un municipio, con los límites del IGN y el padrón del
- * INE.
+ * límites y el padrón del Ayuntamiento, o un municipio, con sus límites (IGN e ICGC en Cataluña) y
+ * el padrón del INE.
  */
 export type OrigenDeLaZona =
   | {

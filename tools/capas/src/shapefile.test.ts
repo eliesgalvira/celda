@@ -70,11 +70,21 @@ describe("polígonos de un .shp", () => {
       [0, 0],
     ] as const;
     const shp = shpDe([[anillo]]);
+    const largoNegativo = shp.slice();
+    new DataView(largoNegativo.buffer).setInt32(104, -4, false);
+    const abierto = [
+      [0, 0],
+      [0, 1],
+      [1, 1],
+      [1, 0],
+    ] as const;
     for (const [malo, motivo] of [
       [new Uint8Array(200), "no empieza como un .shp"],
       [shpDe([[anillo]], 3), "la forma 1 es de tipo 3, no un polígono"],
       [shp.subarray(0, shp.length - 8), "la forma 1 está cortada"],
+      [largoNegativo, "la forma 1 está cortada"],
       [shpDe([[anillo.slice(0, 3)]]), "la forma 1 no cuadra con su tamaño"],
+      [shpDe([[abierto]]), "la forma 1 tiene un anillo sin cerrar"],
     ] as const) {
       const leido = formasDelShp(malo);
       assert.strictEqual(Result.isFailure(leido) ? leido.failure.motivo : "", motivo);

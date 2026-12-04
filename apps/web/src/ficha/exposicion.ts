@@ -215,7 +215,7 @@ export const textosExposicion = (ficha: Ficha, baremo: Baremo | undefined): Text
       companias,
       quien: `${enumerar(companias.map((compania) => NOMBRE_COMPANIA[compania]))}, ${aDistancia(maxima.distanciaMetros)} de la antena`,
       barra:
-        espana === undefined
+        espana === undefined || espana.maxima <= 0
           ? undefined
           : {
               // Un umbral sí puede pasar de la más alta de España, que es de las que tienen valor.

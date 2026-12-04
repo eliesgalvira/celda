@@ -159,7 +159,7 @@ const creditoDeInteriores = (fuente: FuenteDeLimitesInteriores): Credito => {
   return {
     texto: `Obra derivada de ${fuente.producto} ${cuando}, ${fuente.atribucion}, ${fuente.licencia}`,
     enlace: fuente.enlace,
-    detalle: `Límites entre municipios, de ${fuente.atribucion}`,
+    detalle: `Límites entre municipios (${fuente.atribucion})`,
   };
 };
 

@@ -466,6 +466,36 @@ describe("costura de dos repartos", () => {
     );
   });
 
+  it("no se traga un recinto ajeno metido dentro de un agujero sin tocar su borde", () => {
+    // A tiene un agujero H, y dentro de H vive F (del resto) sin tocar el borde de H.
+    // H no es un hueco vacío del territorio: A conserva el agujero y no cubre a F.
+    const aConAgujero = recinto("A", [
+      caja(0, 0, 10_000, 10_000),
+      alReves(caja(2000, 2000, 8000, 8000)),
+    ]);
+    const ajenoDentro = recinto("F", [caja(3000, 3000, 7000, 7000)]);
+    const { recintos, informe } = cosido({
+      territorio: [aConAgujero],
+      resto: [ajenoDentro],
+      dentro: [aConAgujero],
+    });
+    assert.strictEqual(informe.huecos, 0);
+    assert.lengthOf(recintos[0]?.poligonos[0] ?? [], 2);
+  });
+
+  it("rechaza un enclave del segundo reparto que rodea un agujero ajeno del primero", () => {
+    // En el primero, F es un agujero de A; en el segundo, B es un enclave de A que rodea a F.
+    // Sin comprobar el menor exterior de todos los recintos, B acabaría cubriendo a F.
+    const huecoF = alReves(caja(4000, 4000, 6000, 6000));
+    const territorio = [recinto("A", [caja(0, 0, 10_000, 10_000), huecoF])];
+    const resto = [recinto("F", [caja(4000, 4000, 6000, 6000)])];
+    const dentro = [
+      recinto("A", [caja(0, 0, 10_000, 10_000), alReves(caja(2000, 2000, 8000, 8000))]),
+      recinto("B", [caja(2000, 2000, 8000, 8000)]),
+    ];
+    assert.strictEqual(motivoDe({ territorio, resto, dentro }), "A tiene un agujero dentro de B");
+  });
+
   it("no cose dos repartos si los recintos de uno se solapan del todo", () => {
     assert.strictEqual(
       motivoDe({ territorio: [A, recinto("A2", ...A.poligonos), B], resto: [], dentro: [A, B] }),
