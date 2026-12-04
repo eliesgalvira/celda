@@ -41,6 +41,18 @@ describe("área de un barrio", () => {
     }
   });
 
+  it("mide un anillo de 300.000 vértices, como el contorno de la península a 2 m", () => {
+    // Un círculo de 0,5° de radio en el ecuador, donde un grado mide lo mismo en las dos
+    // direcciones.
+    const cuantos = 300_000;
+    const circulo = Array.from({ length: cuantos }, (_, k) => {
+      const angulo = (2 * Math.PI * k) / cuantos;
+      return [0.5 * Math.cos(angulo), 0.5 * Math.sin(angulo)] as const;
+    });
+    const esperada = Math.PI * (0.5 * KM_POR_GRADO) ** 2;
+    assert.isBelow(Math.abs(areaKm2([[circulo]]) / esperada - 1), 1e-4);
+  });
+
   it("resta los agujeros y suma los polígonos sueltos", () => {
     const grande = areaKm2([[cuadrado(2.1, 41.3, 0.01)]]);
     const conAgujero = areaKm2([[cuadrado(2.1, 41.3, 0.01), cuadrado(2.102, 41.302, 0.005)]]);

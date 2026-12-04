@@ -69,12 +69,16 @@ const areaDelAnillo = (origen: Coordenada, anillo: Poligono[number]): number => 
 export const areaKm2 = (poligonos: ReadonlyArray<Poligono>): number => {
   let metros = 0;
   for (const [exterior, ...agujeros] of poligonos) {
-    const latitudes = (exterior ?? []).map(([, y = 0]) => y);
-    const longitudes = (exterior ?? []).map(([x = 0]) => x);
-    const origen = {
-      longitud: (Math.min(...longitudes) + Math.max(...longitudes)) / 2,
-      latitud: (Math.min(...latitudes) + Math.max(...latitudes)) / 2,
-    };
+    // Con un bucle: el contorno de la península pasa de 100.000 vértices, más de los que una
+    // llamada admite como argumentos.
+    let [oeste, sur, este, norte] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x = 0, y = 0] of exterior ?? []) {
+      oeste = Math.min(oeste, x);
+      este = Math.max(este, x);
+      sur = Math.min(sur, y);
+      norte = Math.max(norte, y);
+    }
+    const origen = { longitud: (oeste + este) / 2, latitud: (sur + norte) / 2 };
     metros += Math.abs(areaDelAnillo(origen, exterior ?? []));
     for (const agujero of agujeros) metros -= Math.abs(areaDelAnillo(origen, agujero));
   }
