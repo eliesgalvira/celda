@@ -46,8 +46,8 @@ export type TipoDeLimite = "pais" | "comunidad" | "provincia";
 
 /**
  * Hasta dónde puede quedar un arco del borde de las líneas de frontera guardadas para ser
- * frontera. Los arcos, a 50 m, y las fronteras, a 20 m, salen de las mismas líneas del IGN: en
- * frontera quedan a menos de 70 m, y la costa más cercana, a más de 200 m.
+ * frontera. Los arcos, a 2 m, y las fronteras, a 20 m, salen de las mismas líneas del IGN: en
+ * frontera quedan a lo que suman las dos tolerancias, y la costa más cercana, a más de 200 m.
  */
 const UMBRAL_FRONTERA_METROS = 100;
 

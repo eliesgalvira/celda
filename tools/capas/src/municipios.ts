@@ -14,12 +14,13 @@ import * as Schema from "effect/Schema";
 import { puntoDeEtiqueta } from "./barrios.ts";
 import { type AnilloEntero, MILLONESIMAS, type UnidadDelIgn } from "./gml.ts";
 import { leerCsv } from "./poblacion.ts";
-import { codificarArco, construirTopologia, simplificarArco } from "./topologia.ts";
+import { codificarArco, construirTopologia, crucesDeArcos, simplificarArcos } from "./topologia.ts";
 
 /**
  * Municipios y provincias del IGN con los habitantes del padrón del INE (ADR 0017). Los límites
  * salen de la descarga masiva de la Base de Datos de Límites Jurisdiccionales y se guardan
- * simplificados a 50 m, con la topología; los habitantes, de la tabla 29005 del INE.
+ * simplificados a 2 m, con la topología y sin redondear; los habitantes, de la tabla 29005 del
+ * INE.
  */
 
 /** Canal ATOM del conjunto de límites del IGN. */
@@ -33,11 +34,24 @@ export const GML_PROVINCIAS = "au_AdministrativeUnit_3rdOrder0.gml";
 export const CSV_PADRON = "https://www.ine.es/jaxiT3/files/t/es/csv_bdsc/29005.csv";
 export const ENLACE_PADRON_INE = "https://www.ine.es/jaxiT3/Tabla.htm?t=29005";
 
-/** Tolerancia de la simplificación (ADR 0017). */
-export const TOLERANCIA_METROS = 50;
+/**
+ * Tolerancia de la simplificación (ADR 0017). Con estos límites se decide el municipio de cada
+ * emplazamiento, y solo puede salir distinto del de los límites completos el de un punto a menos
+ * de la tolerancia de un límite. Medido el 04/12/2026 con los límites del 10/08/2026: a 50 m
+ * cambiaba el 27 % de los puntos a 5 m de un límite y el 0,29 % de los puntos al azar de la
+ * península; a 2 m, el 0,01 % y el 0,005 %. A 1 m no se mide nada mejor y son 1,9 MB más.
+ */
+export const TOLERANCIA_METROS = 2;
 
-/** Resolución de los arcos guardados: cien milésimas de grado, un metro más o menos. */
-const UNIDADES_POR_GRADO = 100_000;
+/**
+ * Resolución de los arcos guardados: millonésimas de grado, la de la fuente. Cada vértice
+ * guardado es un vértice del IGN tal cual. Redondear a cienmilésimas movía cada uno hasta 0,8 m
+ * y volvía a cruzar arcos que la simplificación había dejado sin cruzarse.
+ */
+const UNIDADES_POR_GRADO = MILLONESIMAS;
+
+/** Hasta cuántos cruces se nombran en un error. */
+const CRUCES_NOMBRADOS = 5;
 
 /** Código de la «provincia» del IGN que junta los territorios que no son de ninguna. */
 const SIN_PROVINCIA = "54";
@@ -91,9 +105,10 @@ const redondearArea = (km2: number): number => Math.round(km2 * 1e4) / 1e4;
 
 /**
  * Los límites de municipios y provincias a partir de las unidades de los dos GML del IGN. Falla
- * si un código se repite, si una provincia no está entre las unidades de provincia o si una
- * geometría no se puede partir en arcos. Es una función pura: las mismas unidades dan los mismos
- * límites, en el orden en que lleguen.
+ * si un código se repite, si una provincia no está entre las unidades de provincia, si una
+ * geometría no se puede partir en arcos o si dos arcos se cruzan, que solo puede pasar si ya se
+ * cruzan en la fuente. Es una función pura: las mismas unidades dan los mismos límites, en el
+ * orden en que lleguen.
  */
 export const limitesDelIgn = (
   municipios: ReadonlyArray<UnidadDelIgn>,
@@ -147,6 +162,19 @@ export const limitesDelIgn = (
       poligonos: topologia.success.recintos[i] ?? [],
     };
   });
+  const arcos = simplificarArcos(topologia.success.arcos, TOLERANCIA_METROS, MILLONESIMAS);
+  const cruces = crucesDeArcos(arcos, MILLONESIMAS);
+  if (cruces.length > 0) {
+    const donde = cruces
+      .slice(0, CRUCES_NOMBRADOS)
+      .map(({ en: [x, y] }) => `${x / MILLONESIMAS} ${y / MILLONESIMAS}`)
+      .join(", ");
+    return Result.fail(
+      ilegibles(
+        `${cruces.length} cruces entre límites (${donde}${cruces.length > CRUCES_NOMBRADOS ? "…" : ""})`,
+      ),
+    );
+  }
   const divisor = MILLONESIMAS / UNIDADES_POR_GRADO;
   return Result.succeed({
     fuente,
@@ -154,9 +182,7 @@ export const limitesDelIgn = (
     unidadesPorGrado: UNIDADES_POR_GRADO,
     provincias: tablaDeProvincias,
     territorios,
-    arcos: topologia.success.arcos.map((arco) =>
-      codificarArco(simplificarArco(arco, TOLERANCIA_METROS, MILLONESIMAS), divisor),
-    ),
+    arcos: arcos.map((arco) => codificarArco(arco, divisor)),
   });
 };
 
@@ -249,12 +275,9 @@ export const cruzarConElPadron = (
   );
 };
 
-/**
- * El fichero de límites que se guarda en el repositorio: JSON con una provincia, un recinto o un
- * arco por línea, para que un cambio se lea en un diff.
- */
-export const ficheroDeMunicipios = (limites: LimitesDeMunicipios): string => {
-  const lineas = <A>(elementos: ReadonlyArray<A>) =>
+/** Unos límites en JSON, con una provincia, un recinto o un arco por línea. */
+const ficheroDeLimites = (limites: LimitesDeMunicipios, arcos: ReadonlyArray<unknown>): string => {
+  const lineas = (elementos: ReadonlyArray<unknown>) =>
     elementos.map((elemento) => JSON.stringify(elemento)).join(",\n");
   return (
     `{"fuente":${JSON.stringify(limites.fuente)},` +
@@ -262,9 +285,28 @@ export const ficheroDeMunicipios = (limites: LimitesDeMunicipios): string => {
     `"unidadesPorGrado":${limites.unidadesPorGrado},"provincias":[\n` +
     `${lineas(limites.provincias)}\n],"territorios":[\n` +
     `${lineas(limites.territorios)}\n],"arcos":[\n` +
-    `${lineas(limites.arcos)}\n]}\n`
+    `${lineas(arcos)}\n]}\n`
   );
 };
+
+/**
+ * El fichero de límites que se guarda en el repositorio: JSON con una provincia, un recinto o un
+ * arco por línea, para que un cambio se lea en un diff. Cada arco va como texto, con sus números
+ * separados por un espacio (`LimitesDeMunicipios`): la publicación importa el fichero, y con un
+ * literal por número las pruebas y el empaquetado gastaban más de 1 GB de memoria en leerlo.
+ */
+export const ficheroDeMunicipios = (limites: LimitesDeMunicipios): string =>
+  ficheroDeLimites(
+    limites,
+    limites.arcos.map((arco) => arco.join(" ")),
+  );
+
+/**
+ * El fichero del contorno de una provincia que descarga la web, con cada arco como lista de
+ * números: son pocos, y el navegador los lee sin tener que partir textos.
+ */
+export const ficheroDeContorno = (limites: LimitesDeMunicipios): string =>
+  ficheroDeLimites(limites, limites.arcos);
 
 /** El fichero del padrón que se guarda en el repositorio, con un municipio por línea. */
 export const ficheroDePadron = (padron: PadronDeMunicipios): string =>

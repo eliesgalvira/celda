@@ -11,6 +11,7 @@ import { unidadesDelGml } from "./gml.ts";
 import {
   clasificar,
   cruzarConElPadron,
+  ficheroDeContorno,
   ficheroDeMunicipios,
   limitesDelIgn,
   padronDelIne,
@@ -20,6 +21,8 @@ import {
   FUENTE_DE_PRUEBA,
   GML_MUNICIPIOS_DE_PRUEBA,
   GML_PROVINCIAS_DE_PRUEBA,
+  gmlDe,
+  rectangulo,
 } from "./pruebas.ts";
 
 const unidades = (gml: string) => Result.getOrThrow(unidadesDelGml(gml));
@@ -108,13 +111,135 @@ describe("límites de municipios y provincias", () => {
   });
 
   it("escribe un recinto o un arco por línea y el fichero se vuelve a leer igual", () => {
-    const fichero = ficheroDeMunicipios(LIMITES);
-    assert.deepStrictEqual(decodificar(fichero), LIMITES);
-    const lineas = fichero.trim().split("\n");
-    assert.strictEqual(
-      lineas.length,
-      LIMITES.provincias.length + LIMITES.territorios.length + LIMITES.arcos.length + 4,
+    for (const fichero of [ficheroDeMunicipios(LIMITES), ficheroDeContorno(LIMITES)]) {
+      assert.deepStrictEqual(decodificar(fichero), LIMITES);
+      const lineas = fichero.trim().split("\n");
+      assert.strictEqual(
+        lineas.length,
+        LIMITES.provincias.length + LIMITES.territorios.length + LIMITES.arcos.length + 4,
+      );
+    }
+  });
+
+  it("el fichero de toda España lleva cada arco como texto, y el de un contorno, como lista", () => {
+    const [arco = []] = LIMITES.arcos;
+    const ultima = (fichero: string) =>
+      fichero
+        .trim()
+        .split("\n")
+        .at(-LIMITES.arcos.length - 1);
+    assert.strictEqual(ultima(ficheroDeMunicipios(LIMITES)), `"${arco.join(" ")}",`);
+    assert.strictEqual(ultima(ficheroDeContorno(LIMITES)), `${JSON.stringify(arco)},`);
+  });
+
+  it("guarda los vértices del IGN tal cual, en millonésimas, y a 2 m de tolerancia", () => {
+    assert.strictEqual(LIMITES.toleranciaMetros, 2);
+    assert.strictEqual(LIMITES.unidadesPorGrado, 1_000_000);
+    const delIgn = new Set(
+      unidades(GML_MUNICIPIOS_DE_PRUEBA).flatMap((unidad) =>
+        unidad.poligonos.flatMap((anillos) =>
+          anillos.flatMap((anillo) =>
+            Array.from(
+              { length: anillo.length / 2 },
+              (_, k) => `${anillo[2 * k]} ${anillo[2 * k + 1]}`,
+            ),
+          ),
+        ),
+      ),
     );
+    for (const arco of LIMITES.arcos) {
+      let [x, y] = [0, 0];
+      for (let k = 0; k + 1 < arco.length; k += 2) {
+        x += arco[k] ?? 0;
+        y += arco[k + 1] ?? 0;
+        assert.isTrue(delIgn.has(`${x} ${y}`), `${x} ${y}`);
+      }
+    }
+  });
+
+  it("un entrante de 17 m en un límite se queda como es: a 50 m se abría hasta los extremos", () => {
+    // El límite entre dos municipios va recto de sur a norte, salvo un entrante de 0,0002° (unos
+    // 17 m) hacia el oeste, de 220 m de boca.
+    const limites = Result.getOrThrow(
+      limitesDelIgn(
+        unidades(
+          gmlDe([
+            {
+              codigoNacional: "34090808001",
+              nombre: "Oeste",
+              poligonos: [
+                [
+                  [
+                    [2, 41],
+                    [2.02, 41],
+                    [2.02, 41.009],
+                    [2.0198, 41.01],
+                    [2.02, 41.011],
+                    [2.02, 41.02],
+                    [2, 41.02],
+                    [2, 41],
+                  ],
+                ],
+              ],
+            },
+            {
+              codigoNacional: "34090808002",
+              nombre: "Este",
+              poligonos: [
+                [
+                  [
+                    [2.02, 41],
+                    [2.04, 41],
+                    [2.04, 41.02],
+                    [2.02, 41.02],
+                    [2.02, 41.011],
+                    [2.0198, 41.01],
+                    [2.02, 41.009],
+                    [2.02, 41],
+                  ],
+                ],
+              ],
+            },
+          ]),
+        ),
+        unidades(GML_PROVINCIAS_DE_PRUEBA),
+        FUENTE_DE_PRUEBA,
+      ),
+    );
+    const indice = indexarMunicipios(limites);
+    const municipioDe = (longitud: number, latitud: number) =>
+      municipioDelPunto({ longitud, latitud }, indice).municipio?.codigo;
+    // Dentro del entrante, del municipio del este.
+    assert.strictEqual(municipioDe(2.0199, 41.01), "08002");
+    // A 4 m al oeste del límite recto y 220 m al sur del entrante, del municipio del oeste. A
+    // 50 m el límite se quedaba en sus extremos y la punta del entrante, y este punto caía al este.
+    assert.strictEqual(municipioDe(2.019_95, 41.007), "08001");
+    assert.strictEqual(municipioDe(2.020_05, 41.007), "08002");
+  });
+
+  it("falla si dos recintos se pisan en la fuente, y dice dónde", () => {
+    const pisados = limitesDelIgn(
+      unidades(
+        gmlDe([
+          {
+            codigoNacional: "34090808001",
+            nombre: "Uno",
+            poligonos: [[rectangulo(2, 41, 2.02, 41.02)]],
+          },
+          {
+            codigoNacional: "34090808002",
+            nombre: "Otro",
+            poligonos: [[rectangulo(2.01, 41.01, 2.03, 41.03)]],
+          },
+        ]),
+      ),
+      unidades(GML_PROVINCIAS_DE_PRUEBA),
+      FUENTE_DE_PRUEBA,
+    );
+    assert.isTrue(Result.isFailure(pisados));
+    if (Result.isFailure(pisados)) {
+      assert.match(pisados.failure.motivo, /^2 cruces entre límites \(2\.0/u);
+    }
   });
 
   it("falla si un municipio es de una provincia que no está, o si un código se repite", () => {

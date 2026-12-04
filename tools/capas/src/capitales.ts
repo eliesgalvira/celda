@@ -186,11 +186,12 @@ const lista = (casos: ReadonlyArray<string>) =>
 /**
  * El municipio de cada capital: el de su punto (`municipioDelPunto`) o, si su nombre no es el de
  * ese municipio y sí el de otro de la misma provincia sin ninguna capital en su recinto, ese otro.
- * Así van a su sitio las capitales de los enclaves que los límites simplificados pierden, como
- * Llocnou de la Corona dentro de Alfafar, y las que caen justo al otro lado del límite, como Encío
- * en Pancorbo. La capital de Gatika se llama Garai, como otro municipio de Bizkaia, pero Garai
- * tiene la suya en su recinto. Falla si una capital no cae en ningún municipio, si un municipio se
- * queda sin capital o si tiene más de una. Es una función pura.
+ * Así van a su sitio las dos capitales que el Nomenclátor pone justo al otro lado del límite,
+ * también con los límites completos: la de Llocnou de la Corona, 11 m al norte de su recinto, en
+ * Alfafar, que lo rodea, y la de Encío, en Pancorbo. La capital de Gatika se llama Garai, como
+ * otro municipio de Bizkaia, pero Garai tiene la suya en su recinto. Falla si una capital no cae
+ * en ningún municipio, si un municipio se queda sin capital o si tiene más de una. Es una función
+ * pura.
  */
 export const asignarCapitales = (
   capitales: ReadonlyArray<CapitalDelNgbe>,

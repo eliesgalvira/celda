@@ -56,7 +56,7 @@ const LIMITES = Result.getOrThrow(
       unidadesDelGml(
         gmlDe([
           municipio("08001", "Gran", [rectangulo(2, 41, 2.1, 41.1)]),
-          municipio("08002", "Enclavat", [rectangulo(2.2, 41, 2.21, 41.01)]),
+          municipio("08002", "Enclavat", [rectangulo(2.3, 41, 2.31, 41.01)]),
           municipio("08003", "Veí/Vecino", [rectangulo(2.1, 41, 2.2, 41.1)]),
           municipio("09001", "Enclavat/Enclavado", [rectangulo(-3, 42, -2.9, 42.1)]),
         ]),

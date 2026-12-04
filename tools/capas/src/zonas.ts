@@ -6,8 +6,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { ficheroDeMunicipios } from "./municipios.ts";
-import { codificarArco, simplificarArco } from "./topologia.ts";
+import { ficheroDeContorno } from "./municipios.ts";
+import { codificarArco, simplificarArcos } from "./topologia.ts";
 
 /**
  * Las zonas del ejercicio de emplazamientos que lleva la web (ADR 0017): el índice de municipios
@@ -60,12 +60,11 @@ export const contornosDeProvincias = (
   limites: LimitesDeMunicipios,
 ): ReadonlyMap<string, LimitesDeMunicipios> => {
   const divisor = limites.unidadesPorGrado / UNIDADES_CONTORNOS;
-  const arcos = limites.arcos.map((arco) =>
-    codificarArco(
-      simplificarArco(absoluto(arco), TOLERANCIA_CONTORNOS_METROS, limites.unidadesPorGrado),
-      divisor,
-    ),
-  );
+  const arcos = simplificarArcos(
+    limites.arcos.map(absoluto),
+    TOLERANCIA_CONTORNOS_METROS,
+    limites.unidadesPorGrado,
+  ).map((arco) => codificarArco(arco, divisor));
   const porProvincia = new Map<string, Array<Territorio>>();
   for (const territorio of limites.territorios) {
     if (territorio.provincia === null) continue;
@@ -159,7 +158,7 @@ export const ficherosDeZonas = (limites: LimitesDeMunicipios): ReadonlyMap<strin
     ["indice.json", ficheroDeIndice(indice)],
     ["provincias.json", ficheroDeProvincias(indice)],
     ...[...contornos].map(
-      ([codigo, contorno]) => [`${codigo}.json`, ficheroDeMunicipios(contorno)] as const,
+      ([codigo, contorno]) => [`${codigo}.json`, ficheroDeContorno(contorno)] as const,
     ),
   ]);
 };

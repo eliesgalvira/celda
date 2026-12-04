@@ -5,7 +5,7 @@ import {
   CapitalesDeMunicipios,
   type IndiceDeMunicipios,
   indexarMunicipios,
-  LimitesDeMunicipios,
+  LimitesCompactos,
   PadronDeMunicipios,
 } from "@celda/dominio/municipio";
 import * as Effect from "effect/Effect";
@@ -40,7 +40,7 @@ export const conCuadros = (zonas: Omit<ZonasDePublicacion, "cuadros">): ZonasDeP
   cuadros: cuadrosDeProvincias(zonas.municipios),
 });
 
-const decodificarMunicipios = Schema.decodeUnknownEffect(LimitesDeMunicipios);
+const decodificarMunicipios = Schema.decodeUnknownEffect(LimitesCompactos);
 const decodificarPadron = Schema.decodeUnknownEffect(PadronDeMunicipios);
 const decodificarCapitales = Schema.decodeUnknownEffect(CapitalesDeMunicipios);
 

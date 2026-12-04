@@ -49,7 +49,7 @@ export const FronterasDeEspana = Schema.Struct({
 export type FronterasDeEspana = typeof FronterasDeEspana.Type;
 
 /**
- * 20 m: los arcos de los municipios, simplificados a 50 m, quedan a menos de 100 m de la línea
+ * 20 m: los arcos de los municipios, simplificados a 2 m, quedan a menos de 100 m de la línea
  * guardada, y la costa más cercana, a más de 200 m (`tiposDeLimite`).
  */
 const TOLERANCIA_FRONTERAS_METROS = 20;

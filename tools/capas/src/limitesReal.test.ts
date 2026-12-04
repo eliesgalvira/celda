@@ -210,19 +210,24 @@ const rejillaDe = (fichero: typeof LimitesDeComunidadesYProvincias.Type) => {
   };
 };
 
-/** Los vértices de un arco a más de `margen` metros, a lo largo del arco, de sus dos extremos. */
+/**
+ * Los vértices de un arco a más de `margen` metros, en línea recta, de sus dos extremos. No a lo
+ * largo del arco: con los límites a 2 m, la costa da más vueltas que a 50 m, y un vértice con
+ * 2 km de costa hasta el extremo puede estar a 300 m de él.
+ */
 const lejosDeLosExtremos = (
   arco: ReadonlyArray<number>,
   porGrado: number,
   margen: number,
 ): ReadonlyArray<readonly [number, number]> => {
   const v = vertices(arco, porGrado);
-  const recorrido = [0];
-  for (const [k, b] of v.slice(1).entries()) {
-    recorrido.push((recorrido[k] ?? 0) + distancia(b, v[k] ?? b, v[k] ?? b));
-  }
-  const largo = recorrido.at(-1) ?? 0;
-  return v.filter((_, k) => (recorrido[k] ?? 0) >= margen && largo - (recorrido[k] ?? 0) >= margen);
+  const primero = v[0];
+  const ultimo = v.at(-1);
+  if (primero === undefined || ultimo === undefined) return [];
+  return v.filter(
+    (punto) =>
+      distancia(punto, primero, primero) >= margen && distancia(punto, ultimo, ultimo) >= margen,
+  );
 };
 
 describe("límites de comunidades y provincias guardados en el repositorio", () => {

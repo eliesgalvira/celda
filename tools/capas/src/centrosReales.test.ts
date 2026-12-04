@@ -105,12 +105,15 @@ describe("centros de provincia de los límites del repositorio", () => {
     }),
   );
 
-  it.effect("caen a menos de 200 m de los que salieron en el prototipo", () =>
+  it.effect("caen a menos de 500 m de los que salieron en el prototipo", () =>
     Effect.gen(function* () {
       const { provincias } = yield* leer;
+      // Lo que puede moverse un centro si cambian los vértices de los límites: los 300 m a que se
+      // simplifica el contorno y los 200 m de precisión del polo. Con los límites a 50 m caían a
+      // menos de 200 m; a 2 m, el de Mallorca queda a 460 m y el de Gran Canaria, a 260 m.
       for (const [codigo, nombre, esperado] of DEL_PROTOTIPO) {
         const { centro } = provincia(provincias, codigo)?.centro ?? { centro: [0, 0] as const };
-        assert.isAtMost(metros(centro, esperado), 200, nombre);
+        assert.isAtMost(metros(centro, esperado), 500, nombre);
       }
     }),
   );

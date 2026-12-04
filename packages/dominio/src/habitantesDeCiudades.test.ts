@@ -48,12 +48,14 @@ describe("habitantes de un rótulo de ciudad", () => {
 
 describe("centro visual de una provincia", () => {
   it("Illes Balears va en Mallorca y Las Palmas en Gran Canaria, no en su etiqueta del IGN", () => {
+    // A unos 500 m de los del prototipo: lo que mueve un centro que cambien los vértices de los
+    // límites (`centrosReales.test.ts`, en `tools/capas`).
     const baleares = centroVisual("07");
-    assert.closeTo(baleares?.longitud ?? 0, 3.017, 0.003);
-    assert.closeTo(baleares?.latitud ?? 0, 39.578, 0.003);
+    assert.closeTo(baleares?.longitud ?? 0, 3.017, 0.006);
+    assert.closeTo(baleares?.latitud ?? 0, 39.578, 0.0045);
     const palmas = centroVisual("35");
-    assert.closeTo(palmas?.longitud ?? 0, -15.583, 0.003);
-    assert.closeTo(palmas?.latitud ?? 0, 27.946, 0.003);
+    assert.closeTo(palmas?.longitud ?? 0, -15.583, 0.006);
+    assert.closeTo(palmas?.latitud ?? 0, 27.946, 0.0045);
   });
 
   it("una provincia que no está en la tabla no tiene centro ni habitantes", () => {
