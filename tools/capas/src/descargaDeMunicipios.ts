@@ -1,4 +1,5 @@
 import {
+  type FuenteDeLimitesInteriores,
   type FuenteDeMunicipios,
   indexarMunicipios,
   LimitesDeMunicipios,
@@ -15,7 +16,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { conLosMunicipiosDelIcgc } from "./cataluna.ts";
 import { unidadesDelGml } from "./gml.ts";
+import {
+  leerPaginaDelIcgc,
+  municipiosDelIcgc,
+  PAGINA_ICGC,
+  PROVINCIAS_DE_CATALUNA,
+  shapefileDeMunicipios,
+} from "./icgc.ts";
 import {
   CANAL_IGN,
   CSV_PADRON,
@@ -31,9 +40,10 @@ import {
 import { entradasDelZip, leerEntrada } from "./zip.ts";
 
 /**
- * La orden `municipios`: descarga los límites del IGN y el padrón del INE, los cruza y los guarda
- * en el repositorio. La lanza una persona cuando el IGN publica límites nuevos o el INE un
- * padrón nuevo, hacia diciembre; no es parte de la ingesta.
+ * La orden `municipios`: descarga los límites del IGN, los de los municipios de Cataluña del ICGC
+ * y el padrón del INE, los cruza y los guarda en el repositorio. La lanza una persona cuando el
+ * IGN o el ICGC publican límites nuevos o el INE un padrón nuevo, hacia diciembre; no es parte de
+ * la ingesta.
  */
 
 /** Se presenta como Celda, con un contacto; «Celda» es lo que se busca en `robots.txt`. */
@@ -178,12 +188,74 @@ export const descargarDelIgn = Effect.fn("Capas.descargarDelIgn")(function* (
 });
 
 /**
+ * La descarga de la base municipal del ICGC: lee la página del producto, comprueba la licencia y
+ * trae el ZIP de Shapefile (69 MB), salvo que ya esté en la caché con la versión y la fecha de la
+ * página. Devuelve la fuente, con la huella del ZIP, y los municipios a escala 1:5.000.
+ */
+export const descargarDelIcgc = Effect.fn("Capas.descargarDelIcgc")(function* (
+  opciones: OpcionesDelIgn,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const deCliente = opcionesDeCliente(opciones.pausa);
+  const icgc = yield* clienteDeFuente(new URL(PAGINA_ICGC).origin, deCliente);
+  const pagina = yield* Effect.fromResult(
+    leerPaginaDelIcgc(texto(yield* pedirBien(icgc, PAGINA_ICGC))),
+  );
+  if (!pagina.conCcBy4) {
+    return yield* cambiada(`la página del ICGC ya no enlaza la licencia ${LICENCIA}`);
+  }
+  const base = shapefileDeMunicipios(pagina.zip);
+  if (base === undefined) return yield* cambiada(`no se entiende el nombre de ${pagina.zip}`);
+  const rutaZip = `${opciones.cache}/icgc-divisions-administratives-${pagina.version}-${pagina.fecha}-shp.zip`;
+  let zip: Uint8Array;
+  if (yield* fs.exists(rutaZip)) {
+    zip = yield* fs.readFile(rutaZip);
+  } else {
+    const nube = yield* clienteDeFuente(new URL(pagina.zip).origin, deCliente);
+    zip = (yield* pedirBien(nube, pagina.zip)).cuerpo;
+    yield* fs.makeDirectory(opciones.cache, { recursive: true });
+    yield* fs.writeFile(rutaZip, zip);
+  }
+  const huella = hexadecimal(
+    yield* Effect.promise(() => globalThis.crypto.subtle.digest("SHA-256", zip)),
+  );
+  const entradas = yield* Effect.fromResult(entradasDelZip(zip));
+  const fichero = (extension: string) =>
+    Effect.gen(function* () {
+      const entrada = entradas.find((e) => e.nombre === `${base}.${extension}`);
+      if (entrada === undefined) return yield* cambiada(`el ZIP no trae ${base}.${extension}`);
+      return yield* leerEntrada(zip, entrada);
+    });
+  const municipios = yield* Effect.fromResult(
+    municipiosDelIcgc({
+      shp: yield* fichero("shp"),
+      dbf: yield* fichero("dbf"),
+      prj: new TextDecoder().decode(yield* fichero("prj")),
+      cpg: new TextDecoder().decode(yield* fichero("cpg")),
+    }),
+  );
+  const fuente: FuenteDeLimitesInteriores = {
+    atribucion: "Institut Cartogràfic i Geològic de Catalunya",
+    producto: pagina.producto,
+    licencia: LICENCIA,
+    enlace: PAGINA_ICGC,
+    fecha: pagina.fecha,
+    huella: `sha256:${huella}`,
+    provincias: PROVINCIAS_DE_CATALUNA,
+  };
+  return { fuente, municipios };
+});
+
+/**
  * Descarga, comprueba y guarda los límites y el padrón. Antes de pedir nada a un sitio lee su
- * `robots.txt`, y entre dos peticiones al mismo sitio espera la pausa. Son, como mucho, siete
+ * `robots.txt`, y entre dos peticiones al mismo sitio espera la pausa. Son, como mucho, once
  * peticiones: el `robots.txt` y el canal del IGN, el `robots.txt` y el ZIP del CNIG (66 MB, que
- * no se pide si ya está en la caché con la fecha del canal), y el `robots.txt`, el aviso legal y
- * el CSV del INE. Si la licencia deja de ser CC BY 4.0, si falta una fecha o si los municipios
- * de un lado no están en el otro, falla sin escribir nada.
+ * no se pide si ya está en la caché con la fecha del canal), el `robots.txt` y la página del
+ * producto del ICGC, el `robots.txt` y el ZIP de su nube (69 MB, que tampoco se pide si ya está
+ * en la caché), y el `robots.txt`, el aviso legal y el CSV del INE. Si una licencia deja de ser
+ * CC BY 4.0, si falta una fecha, si los municipios de Cataluña del IGN y del ICGC no son los
+ * mismos o no se pueden coser, o si los municipios de un lado no están en el padrón, falla sin
+ * escribir nada.
  */
 export const descargarMunicipios = Effect.fn("Capas.descargarMunicipios")(function* (
   opciones: OpcionesDeMunicipios,
@@ -195,8 +267,16 @@ export const descargarMunicipios = Effect.fn("Capas.descargarMunicipios")(functi
   const { fuente, gml } = yield* descargarDelIgn(opciones);
   const unidades = (nombre: string) =>
     Effect.flatMap(gml(nombre), (texto) => Effect.fromResult(unidadesDelGml(texto)));
+  const delIgn = yield* unidades(GML_MUNICIPIOS);
+  const provincias = yield* unidades(GML_PROVINCIAS);
+
+  // Los límites entre los municipios de Cataluña, del ICGC, dentro del contorno del IGN.
+  const icgc = yield* descargarDelIcgc(opciones);
+  const { unidades: cosidas, informe } = yield* Effect.fromResult(
+    conLosMunicipiosDelIcgc(delIgn, icgc.municipios),
+  );
   const limites = yield* Effect.fromResult(
-    limitesDelIgn(yield* unidades(GML_MUNICIPIOS), yield* unidades(GML_PROVINCIAS), fuente),
+    limitesDelIgn(cosidas, provincias, { ...fuente, interiores: [icgc.fuente] }),
   );
 
   // Padrón del INE.
@@ -220,7 +300,7 @@ export const descargarMunicipios = Effect.fn("Capas.descargarMunicipios")(functi
 
   yield* fs.writeFileString(opciones.municipios, ficheroDeMunicipios(limites));
   yield* fs.writeFileString(opciones.padron, ficheroDePadron(padron));
-  return { limites, padron };
+  return { limites, padron, costura: informe };
 });
 
 const decodificarMunicipios = Schema.decodeEffect(Schema.fromJsonString(LimitesDeMunicipios));

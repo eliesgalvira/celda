@@ -1,4 +1,4 @@
-{"fuente":{"atribucion":"Instituto Geográfico Nacional","producto":"Base de Datos de Límites Jurisdiccionales de España","licencia":"CC BY 4.0","enlace":"https://www.ign.es/atom/dataset_feeds/lin_lim_mun.es.xml","fecha":"2026-08-10","huella":"sha256:5bd73c530af995c05da8d9ff4e3d293f62d0dc91c5e48ee773fe881716c108a6"},"toleranciaMetros":200,"provincias":[
+{"fuente":{"atribucion":"Instituto Geográfico Nacional","producto":"Base de Datos de Límites Jurisdiccionales de España","licencia":"CC BY 4.0","enlace":"https://www.ign.es/atom/dataset_feeds/lin_lim_mun.es.xml","fecha":"2026-08-10","huella":"sha256:5bd73c530af995c05da8d9ff4e3d293f62d0dc91c5e48ee773fe881716c108a6","interiores":[{"atribucion":"Institut Cartogràfic i Geològic de Catalunya","producto":"Divisions administratives","licencia":"CC BY 4.0","enlace":"https://www.icgc.cat/ca/Geoinformacio-i-mapes/Dades-i-productes/Geoinformacio-cartografica/Divisions-administratives","fecha":"2026-01-20","huella":"sha256:0ed73f1284f8c369c7bca2c0d33cdd000872e3722e8cf7ea3fd5efabb5c7930b","provincias":["08","17","25","43"]}]},"toleranciaMetros":200,"provincias":[
 {"codigo":"01","nombre":"Araba/Álava","caja":[-3.2868,42.4725,-2.2327,43.2172]},
 {"codigo":"02","nombre":"Albacete","caja":[-2.8829,38.0218,-0.9158,39.4226]},
 {"codigo":"03","nombre":"Alacant/Alicante","caja":[-1.0942,37.8438,0.2341,38.8874]},
@@ -23,7 +23,7 @@
 {"codigo":"22","nombre":"Huesca","caja":[-0.9342,41.3478,0.7713,42.9244]},
 {"codigo":"23","nombre":"Jaén","caja":[-4.2867,37.3783,-2.4355,38.5324]},
 {"codigo":"24","nombre":"León","caja":[-7.0771,42.0292,-4.7341,43.2382]},
-{"codigo":"25","nombre":"Lleida","caja":[0.32,41.2742,1.8551,42.8614]},
+{"codigo":"25","nombre":"Lleida","caja":[0.32,41.2742,1.8555,42.8614]},
 {"codigo":"26","nombre":"La Rioja","caja":[-3.1343,41.9193,-1.679,42.6443]},
 {"codigo":"27","nombre":"Lugo","caja":[-7.9997,42.3257,-6.8141,43.7616]},
 {"codigo":"28","nombre":"Madrid","caja":[-4.5791,39.8847,-3.053,41.165]},
@@ -41,7 +41,7 @@
 {"codigo":"40","nombre":"Segovia","caja":[-4.7247,40.6332,-3.2074,41.5861]},
 {"codigo":"41","nombre":"Sevilla","caja":[-6.5385,36.8422,-4.6533,38.1974]},
 {"codigo":"42","nombre":"Soria","caja":[-3.5504,41.0565,-1.7754,42.1467]},
-{"codigo":"43","nombre":"Tarragona","caja":[0.1591,40.523,1.6532,41.5826]},
+{"codigo":"43","nombre":"Tarragona","caja":[0.1591,40.523,1.6533,41.5829]},
 {"codigo":"44","nombre":"Teruel","caja":[-1.8057,39.8474,0.2935,41.3543]},
 {"codigo":"45","nombre":"Toledo","caja":[-5.4061,39.2585,-2.9082,40.3183]},
 {"codigo":"46","nombre":"València/Valencia","caja":[-1.5281,38.6866,-0.0247,40.2117]},

@@ -1,4 +1,4 @@
-{"fuente":{"atribucion":"Instituto Geográfico Nacional","producto":"Base de Datos de Límites Jurisdiccionales de España","licencia":"CC BY 4.0","enlace":"https://www.ign.es/atom/dataset_feeds/lin_lim_mun.es.xml","fecha":"2026-08-10","huella":"sha256:5bd73c530af995c05da8d9ff4e3d293f62d0dc91c5e48ee773fe881716c108a6"},
+{"fuente":{"atribucion":"Instituto Geográfico Nacional","producto":"Base de Datos de Límites Jurisdiccionales de España","licencia":"CC BY 4.0","enlace":"https://www.ign.es/atom/dataset_feeds/lin_lim_mun.es.xml","fecha":"2026-08-10","huella":"sha256:5bd73c530af995c05da8d9ff4e3d293f62d0dc91c5e48ee773fe881716c108a6","interiores":[{"atribucion":"Institut Cartogràfic i Geològic de Catalunya","producto":"Divisions administratives","licencia":"CC BY 4.0","enlace":"https://www.icgc.cat/ca/Geoinformacio-i-mapes/Dades-i-productes/Geoinformacio-cartografica/Divisions-administratives","fecha":"2026-01-20","huella":"sha256:0ed73f1284f8c369c7bca2c0d33cdd000872e3722e8cf7ea3fd5efabb5c7930b","provincias":["08","17","25","43"]}]},
 "padron":{"atribucion":"INE","licencia":"CC BY 4.0","enlace":"https://www.ine.es/jaxiT3/Tabla.htm?t=29005","referencia":"2025-01-01","publicada":"2025-12-11"},
 "toleranciaMetros":300,"precisionMetros":200,
 "provincias":{
@@ -26,7 +26,7 @@
 "22":{"centro":[-0.024,42.1869],"habitantes":230624},
 "23":{"centro":[-3.6865,37.9954],"habitantes":617604},
 "24":{"centro":[-6.0548,42.5788],"habitantes":446771},
-"25":{"centro":[1.1752,42.097],"habitantes":456106},
+"25":{"centro":[1.1748,42.0978],"habitantes":456106},
 "26":{"centro":[-2.7963,42.3202],"habitantes":327286},
 "27":{"centro":[-7.4405,42.889],"habitantes":325759},
 "28":{"centro":[-3.7885,40.5012],"habitantes":7137031},
@@ -44,7 +44,7 @@
 "40":{"centro":[-4.1229,41.1885],"habitantes":158470},
 "41":{"centro":[-5.7968,37.3725],"habitantes":1976624},
 "42":{"centro":[-2.5388,41.6257],"habitantes":90234},
-"43":{"centro":[0.5865,41.0585],"habitantes":874808},
+"43":{"centro":[0.5866,41.0587],"habitantes":874808},
 "44":{"centro":[-0.9607,40.5761],"habitantes":136197},
 "45":{"centro":[-4.3639,39.8814],"habitantes":750815},
 "46":{"centro":[-0.729,39.2365],"habitantes":2758633},

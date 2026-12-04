@@ -407,7 +407,10 @@ describe("límites de comunidades y provincias guardados en el repositorio", () 
     () =>
       Effect.gen(function* () {
         const { limites, fronteras } = yield* leer;
-        assert.deepStrictEqual(fronteras.fuente, limites.fuente);
+        // Las fronteras son todas del IGN: su fuente no lleva la de los límites de dentro.
+        const { interiores, ...delIgn } = limites.fuente;
+        assert.deepStrictEqual(fronteras.fuente, delIgn);
+        assert.lengthOf(interiores ?? [], 1);
         // Kilómetros de frontera con cada país: Portugal, Francia con Llívia, Andorra, y Marruecos
         // en Ceuta, Melilla y el peñón de Vélez de la Gomera. La costa no va.
         const km = new Map<string, number>();

@@ -1,7 +1,7 @@
 // Cada prueba es su propio punto de entrada y monta sus capas, nuevas en cada una.
 // @effect-diagnostics strictEffectProvide:off
 import { distanciaMetros } from "@celda/dominio/area";
-import { dentroDelPoligono } from "@celda/dominio/barrio";
+import { barrioDelPunto, dentroDelPoligono } from "@celda/dominio/barrio";
 import {
   arcoDe,
   LimitesDeMunicipios,
@@ -16,7 +16,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
+import { leerLimites } from "./descarga.ts";
 import { leerMunicipios } from "./descargaDeMunicipios.ts";
+import { PAGINA_ICGC, PROVINCIAS_DE_CATALUNA } from "./icgc.ts";
 import {
   cruzarConElPadron,
   ficheroDeMunicipios,
@@ -28,6 +30,8 @@ import { crucesDeArcos } from "./topologia.ts";
 /** Los ficheros que escribe `pnpm run municipios`, tal como están en el repositorio. */
 const MUNICIPIOS = "../../packages/publicacion/datos/municipios.json";
 const PADRON = "../../packages/publicacion/datos/padron.json";
+/** Los límites de barrio de Barcelona, del Ayuntamiento, que escribe `pnpm run barrios`. */
+const BARRIOS = "../../packages/publicacion/datos/barrios.json";
 
 const decodificarLimites = Schema.decodeEffect(Schema.fromJsonString(LimitesDeMunicipios));
 const decodificarPadron = Schema.decodeEffect(Schema.fromJsonString(PadronDeMunicipios));
@@ -67,13 +71,66 @@ const CASOS: ReadonlyArray<
 /**
  * Emplazamientos del registro oficial junto a un límite que, con los límites a 50 m, salían en el
  * municipio de al lado. Son del listado de Barcelona del 28/09/2026
- * (`docs/investigacion/muestras/espana`); el municipio es el de los límites completos del IGN.
+ * (`docs/investigacion/muestras/espana`); el municipio es el de los límites completos. El de
+ * Barcelona estaba a 10 m de L'Hospitalet de Llobregat con el límite del IGN; con el del ICGC
+ * queda a 112 m.
  */
 const EMPLAZAMIENTOS_JUNTO_A_UN_LIMITE: ReadonlyArray<readonly [string, number, number, string]> = [
-  ["Barcelona, a 10 m de L'Hospitalet de Llobregat", 2.112_844, 41.338_757, "08019"],
-  ["El Prat de Llobregat, a 16 m de Cornellà de Llobregat", 2.078_983, 41.347_443, "08169"],
+  ["Barcelona, junto a la Zona Franca", 2.112_844, 41.338_757, "08019"],
   ["Sant Just Desvern, a 29 m de Esplugues de Llobregat", 2.080_364, 41.378_593, "08221"],
   ["Sant Just Desvern, a 31 m de Esplugues de Llobregat", 2.080_333, 41.378_582, "08221"],
+];
+
+/**
+ * Sitios de Cataluña que el IGN y el ICGC ponen en municipios distintos, con el municipio que les
+ * da el ICGC: los límites entre municipios de Cataluña son los suyos (ADR 0017). Cada uno está a
+ * más de 100 m de los dos límites, y lleva delante el municipio que le daba el IGN. Los de Zona
+ * Universitària son emplazamientos del registro oficial, del mismo listado de Barcelona.
+ */
+const DONDE_MANDA_EL_ICGC: ReadonlyArray<readonly [string, number, number, string]> = [
+  [
+    "L'Hospitalet de Llobregat: calle de Esplugues, 35, en Pedralbes",
+    2.105_022,
+    41.386_616,
+    "08019",
+  ],
+  [
+    "L'Hospitalet de Llobregat: avenida Diagonal, 687, en Zona Universitària",
+    2.106_914,
+    41.382_526,
+    "08019",
+  ],
+  [
+    "L'Hospitalet de Llobregat: avenida Diagonal, 661-671, en Zona Universitària",
+    2.1095,
+    41.383_141,
+    "08019",
+  ],
+  ["L'Hospitalet de Llobregat: entre la Diagonal y Pedralbes", 2.105, 41.384, "08019"],
+  [
+    "El Prat de Llobregat: calle de la Volta de Llobregat, 20, junto al río",
+    2.078_983,
+    41.347_443,
+    "08073",
+  ],
+  ["Farrera: la mayor diferencia, de 930 m", 1.3666, 42.4989, "25239"],
+  ["Naut Aran: en el puerto de la Bonaigua", 0.978, 42.6633, "25024"],
+  ["Torà: junto a Llobera", 1.4436, 41.887, "25129"],
+  ["Corbins: junto al Segre", 0.6735, 41.6578, "25012"],
+  ["la Comunidad de El Pont de Bar y Cava, que el ICGC no tiene", 1.644_117, 42.348_02, "25030"],
+];
+
+/**
+ * Sitios junto al contorno de Cataluña que el ICGC pone al otro lado: el contorno es el del IGN,
+ * y con él la frontera con Aragón. Cada uno está a más de 50 m de los dos límites y lleva delante
+ * lo que dice el ICGC.
+ */
+const DONDE_MANDA_EL_IGN: ReadonlyArray<readonly [string, number, number, string]> = [
+  ["Vielha e Mijaran, según el ICGC: es de Benasque, en Huesca", 0.686, 42.659_95, "22054"],
+  ["Vilaller, según el ICGC: es de Montanuy, en Huesca", 0.731_81, 42.537_73, "22157"],
+  ["Batea, según el ICGC: es de Nonaspe, en Zaragoza", 0.281_98, 41.153_78, "50189"],
+  ["Aragón, según el ICGC: es de Massalcoreig, en Lleida", 0.341_16, 41.482_09, "25131"],
+  ["Aragón, según el ICGC: es de el Pont de Suert, en Lleida", 0.709_83, 42.443_66, "25173"],
 ];
 
 /**
@@ -110,18 +167,64 @@ const absoluto = (arco: ReadonlyArray<number>): Array<number> => {
 };
 
 describe("límites de municipios guardados en el repositorio", () => {
-  it.effect("tienen los 8.132 municipios, 81 territorios compartidos y 52 provincias", () =>
+  it.effect("tienen los 8.132 municipios, 80 territorios compartidos y 52 provincias", () =>
     Effect.gen(function* () {
       const { limites, padron } = yield* leer;
       const porTipo = (tipo: string) => limites.territorios.filter((t) => t.tipo === tipo).length;
       assert.strictEqual(porTipo("municipio"), 8132);
-      assert.strictEqual(porTipo("compartido"), 81);
+      // El IGN trae 81. El de Cataluña, la Comunidad de El Pont de Bar y Cava, lo reparte el ICGC.
+      assert.strictEqual(porTipo("compartido"), 80);
       assert.strictEqual(porTipo("sin-provincia"), 7);
       assert.lengthOf(limites.provincias, 52);
       assert.strictEqual(limites.fuente.licencia, "CC BY 4.0");
       assert.strictEqual(padron.fuente.licencia, "CC BY 4.0");
       assert.isTrue(Result.isSuccess(cruzarConElPadron(limites, padron)));
     }),
+  );
+
+  it.effect("citan al IGN y, para los límites entre municipios de Cataluña, al ICGC", () =>
+    Effect.gen(function* () {
+      const { limites } = yield* leer;
+      const { interiores, ...delIgn } = limites.fuente;
+      assert.strictEqual(delIgn.atribucion, "Instituto Geográfico Nacional");
+      assert.strictEqual(delIgn.producto, "Base de Datos de Límites Jurisdiccionales de España");
+      assert.match(delIgn.fecha, /^\d{4}-\d{2}-\d{2}$/u);
+      assert.lengthOf(interiores ?? [], 1);
+      const [delIcgc] = interiores ?? [];
+      assert.strictEqual(delIcgc?.atribucion, "Institut Cartogràfic i Geològic de Catalunya");
+      assert.strictEqual(delIcgc?.producto, "Divisions administratives");
+      assert.strictEqual(delIcgc?.licencia, "CC BY 4.0");
+      assert.strictEqual(delIcgc?.enlace, PAGINA_ICGC);
+      assert.match(delIcgc?.fecha ?? "", /^\d{4}-\d{2}-\d{2}$/u);
+      assert.match(delIcgc?.huella ?? "", /^sha256:[0-9a-f]{64}$/u);
+      assert.deepStrictEqual(delIcgc?.provincias, PROVINCIAS_DE_CATALUNA);
+    }),
+  );
+
+  it.effect(
+    "Cataluña tiene sus 947 municipios, sin territorios compartidos y con el área del IGN",
+    () =>
+      Effect.gen(function* () {
+        const { limites } = yield* leer;
+        const deCataluna = limites.territorios.filter(
+          (t) => t.provincia !== null && PROVINCIAS_DE_CATALUNA.includes(t.provincia),
+        );
+        const porProvincia = (provincia: string) =>
+          deCataluna.filter((t) => t.provincia === provincia && t.tipo === "municipio").length;
+        assert.deepStrictEqual(PROVINCIAS_DE_CATALUNA.map(porProvincia), [311, 221, 231, 184]);
+        assert.lengthOf(deCataluna, 947);
+        // Lo que mide Cataluña con el contorno del IGN, que no cambia: con sus límites de dentro
+        // eran 32.070,68 km², contando dos veces 1.444 m² que el IGN da a Bellver de Cerdanya y a
+        // Prullans a la vez.
+        const area = deCataluna.reduce((suma, t) => suma + t.areaKm2, 0);
+        assert.closeTo(area, 32_070.68, 0.01);
+        // Barcelona y L'Hospitalet de Llobregat, que con los límites del IGN medían 100,55 y
+        // 13,58 km², miden lo que les da el ICGC dentro de la costa del IGN.
+        const areaDe = (codigo: string) =>
+          deCataluna.find((t) => t.codigo === codigo)?.areaKm2 ?? 0;
+        assert.closeTo(areaDe("08019"), 101.6, 0.1);
+        assert.closeTo(areaDe("08101"), 12.6, 0.1);
+      }),
   );
 
   it.effect("son lo que escribe la orden, byte a byte", () =>
@@ -256,6 +359,91 @@ describe("límites de municipios guardados en el repositorio", () => {
             lugar,
           );
         }
+      }
+    }),
+  );
+
+  it.effect(
+    "en Cataluña los límites entre municipios son los del ICGC: Zona Universitària es de Barcelona",
+    () =>
+      Effect.gen(function* () {
+        const { indice } = yield* leer;
+        for (const [lugar, longitud, latitud, municipio] of DONDE_MANDA_EL_ICGC) {
+          const punto = { longitud, latitud };
+          const asignado = municipioDelPunto(punto, indice);
+          assert.deepStrictEqual(
+            [asignado.municipio?.codigo, asignado.provincia?.codigo],
+            [municipio, municipio.slice(0, 2)],
+            lugar,
+          );
+          // Lejos de cualquier límite: no depende de la simplificación ni del redondeo.
+          const territorio = indice.territorios.findIndex((t) => t.codigo === municipio);
+          assert.isAbove(indice.metrosAlBorde(territorio, punto, 1000), 100, lugar);
+        }
+        // Alrededor, cada uno sigue en su sitio: Esplugues de Llobregat y L'Hospitalet de Llobregat.
+        const municipioDe = (longitud: number, latitud: number) =>
+          municipioDelPunto({ longitud, latitud }, indice).municipio?.codigo;
+        assert.strictEqual(municipioDe(2.098, 41.383), "08077");
+        assert.strictEqual(municipioDe(2.12, 41.345), "08101");
+      }),
+  );
+
+  it.effect(
+    "el contorno de Cataluña y la frontera con Aragón son los del IGN, no los del ICGC",
+    () =>
+      Effect.gen(function* () {
+        const { indice } = yield* leer;
+        for (const [lugar, longitud, latitud, municipio] of DONDE_MANDA_EL_IGN) {
+          const punto = { longitud, latitud };
+          const asignado = municipioDelPunto(punto, indice);
+          assert.deepStrictEqual(
+            [asignado.municipio?.codigo, asignado.provincia?.codigo],
+            [municipio, municipio.slice(0, 2)],
+            lugar,
+          );
+          const territorio = indice.territorios.findIndex((t) => t.codigo === municipio);
+          assert.isAbove(indice.metrosAlBorde(territorio, punto, 1000), 50, lugar);
+        }
+      }),
+  );
+
+  it.effect("los 73 barrios de Barcelona caben en el municipio de Barcelona", () =>
+    Effect.gen(function* () {
+      const { indice } = yield* leer;
+      const barrios = yield* leerLimites(BARRIOS).pipe(Effect.provide(NodeServices.layer));
+      assert.lengthOf(barrios.barrios, 73);
+      let semilla = 73;
+      const azar = () => {
+        semilla = (Math.imul(semilla, 1_103_515_245) + 12_345) >>> 0;
+        return semilla / 4_294_967_296;
+      };
+      const enBarrio = new Map<string, number>();
+      const enBarcelona = new Map<string, number>();
+      for (let k = 0; k < 60_000; k++) {
+        const punto = { longitud: 2.05 + azar() * 0.19, latitud: 41.315 + azar() * 0.16 };
+        const barrio = barrioDelPunto(punto, barrios.barrios)?.codigo;
+        if (barrio === undefined) continue;
+        enBarrio.set(barrio, (enBarrio.get(barrio) ?? 0) + 1);
+        if (municipioDelPunto(punto, indice).municipio?.codigo === "08019") {
+          enBarcelona.set(barrio, (enBarcelona.get(barrio) ?? 0) + 1);
+        }
+      }
+      const suma = (cuentas: ReadonlyMap<string, number>) =>
+        [...cuentas.values()].reduce((total, n) => total + n, 0);
+      assert.isAbove(suma(enBarrio), 20_000);
+      assert.strictEqual(enBarrio.size, 73);
+      // Con los límites del IGN quedaba fuera de Barcelona el 1,1 % de los barrios, 1,07 km² de
+      // ellos en L'Hospitalet de Llobregat. Con los del ICGC, el 0,1 %, al borde.
+      assert.isAbove(suma(enBarcelona) / suma(enBarrio), 0.998);
+      // Pedralbes, la Maternitat i Sant Ramon y la Marina del Prat Vermell perdían con el IGN el
+      // 13 %, el 10 % y el 4 %.
+      for (const barrio of ["21", "20", "12"]) {
+        const dentro = (enBarcelona.get(barrio) ?? 0) / (enBarrio.get(barrio) ?? 1);
+        assert.isAbove(dentro, 0.99, `barrio ${barrio}`);
+      }
+      // Ningún barrio pierde más del 2 %.
+      for (const [barrio, cuantos] of enBarrio) {
+        assert.isAbove((enBarcelona.get(barrio) ?? 0) / cuantos, 0.98, `barrio ${barrio}`);
       }
     }),
   );

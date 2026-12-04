@@ -9,12 +9,33 @@ import { FuenteDePoblacion } from "./poblacion.ts";
 
 /**
  * Municipios y provincias de España (ADR 0017). Los límites salen de la Base de Datos de Límites
- * Jurisdiccionales del IGN y los habitantes, del padrón del INE; los descarga a mano la orden
+ * Jurisdiccionales del IGN, salvo los que separan dos municipios de Cataluña, que salen de la base
+ * municipal del ICGC, y los habitantes, del padrón del INE; los descarga a mano la orden
  * `municipios` de `tools/capas`, que los guarda simplificados en el repositorio. La capital de
  * cada municipio sale del Nomenclátor Geográfico Básico de España del IGN, con la orden
  * `capitales`. El publicador pone a cada emplazamiento su municipio y su provincia con
  * `municipioDelPunto`, y a cada municipio su punto en el mapa con `puntoDeMunicipio`.
  */
+
+/**
+ * De dónde salen los límites entre los municipios de unas provincias cuando no son los del IGN,
+ * con lo que hay que citar: en las de Cataluña, la base municipal del ICGC (ADR 0017).
+ */
+export const FuenteDeLimitesInteriores = Schema.Struct({
+  atribucion: Schema.String,
+  /** Nombre del producto tal como lo da quien lo publica. */
+  producto: Schema.String,
+  licencia: Schema.String,
+  /** La página del producto, que enlaza la descarga y dice la licencia. */
+  enlace: Schema.String,
+  /** Fecha de los datos, `AAAA-MM-DD`. */
+  fecha: Schema.String,
+  /** SHA-256 del fichero descargado del que salen. */
+  huella: Schema.String,
+  /** Códigos INE de las provincias cuyos límites entre municipios salen de aquí. */
+  provincias: Schema.Array(Schema.String),
+});
+export type FuenteDeLimitesInteriores = typeof FuenteDeLimitesInteriores.Type;
 
 /** De dónde salen los límites: lo que hay que citar en una obra derivada del IGN. */
 export const FuenteDeMunicipios = Schema.Struct({
@@ -28,8 +49,26 @@ export const FuenteDeMunicipios = Schema.Struct({
   fecha: Schema.String,
   /** SHA-256 del fichero descargado del que salen, para saber si dos descargas son la misma. */
   huella: Schema.String,
+  /**
+   * Las fuentes de los límites entre municipios que no son del IGN, cada una con sus provincias.
+   * El contorno de esas provincias sigue siendo del IGN. Falta en lo publicado antes del
+   * 04/12/2026, cuando todos los límites eran del IGN.
+   */
+  interiores: Schema.optionalKey(Schema.Array(FuenteDeLimitesInteriores)),
 });
 export type FuenteDeMunicipios = typeof FuenteDeMunicipios.Type;
+
+/**
+ * La fuente de los límites entre los municipios de una provincia, si no es el IGN: hay que
+ * citarla, además del IGN, en lo que diga el municipio de un sitio de esa provincia.
+ */
+export const fuenteDeLosInteriores = (
+  fuente: FuenteDeMunicipios,
+  provincia: string | undefined,
+): FuenteDeLimitesInteriores | undefined =>
+  provincia === undefined
+    ? undefined
+    : fuente.interiores?.find((interior) => interior.provincias.includes(provincia));
 
 /** Una provincia: su código INE de dos cifras, su nombre en el IGN y dónde va su etiqueta. */
 export const Provincia = Schema.Struct({

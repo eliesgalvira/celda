@@ -1,6 +1,6 @@
 # Límites de comunidades y provincias en un fichero propio, servido por la web
 
-Estado: aceptada el 03/10/2026, con las decisiones del usuario del 02/10/2026. Sale del prototipo de la rama desechable `prototipo/mapa-base-ign` (2f5bb80, ajustada en 9d47710; veredicto en `PROTOTIPO.md`, e0b75de). Lo lleva a cabo el #65; ver «Cómo quedó». Revisada el 05/10/2026: un segundo fichero, más fino, para los zooms en que se trabaja, y el general se pide al arrancar (ver «Dos niveles»); y la frontera de España sale también de los datos del IGN (ver «La frontera de España»).
+Estado: aceptada el 03/10/2026, con las decisiones del usuario del 02/10/2026. Sale del prototipo de la rama desechable `prototipo/mapa-base-ign` (2f5bb80, ajustada en 9d47710; veredicto en `PROTOTIPO.md`, e0b75de). Lo lleva a cabo el #65; ver «Cómo quedó». Revisada el 05/10/2026: un segundo fichero, más fino, para los zooms en que se trabaja, y el general se pide al arrancar (ver «Dos niveles»); y la frontera de España sale también de los datos del IGN (ver «La frontera de España»). Revisada el 04/12/2026 con el ADR 0017: los límites entre las cuatro provincias de Cataluña siguen las líneas del ICGC, como los de sus municipios; el contorno de Cataluña, con su límite de comunidad y su frontera, sigue siendo del IGN.
 
 ## Contexto
 

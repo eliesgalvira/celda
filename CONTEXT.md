@@ -61,7 +61,7 @@ Uno de los 73 barrios de Barcelona, con los límites que publica el Ayuntamiento
 _Evitar_: zona, vecindario, distrito
 
 **Municipio**:
-Uno de los 8.132 municipios de España, con los límites del IGN y los habitantes del padrón del INE. Se identifica por su código INE de cinco cifras, nunca por su nombre. Cada emplazamiento cae en uno, salvo en un territorio compartido. En los niveles de municipios del mapa, los de una provincia cubierta recogen sus emplazamientos con su número.
+Uno de los 8.132 municipios de España, con los límites del IGN y los habitantes del padrón del INE. Entre dos municipios de Cataluña, el límite es el del ICGC (ADR 0017). Se identifica por su código INE de cinco cifras, nunca por su nombre. Cada emplazamiento cae en uno, salvo en un territorio compartido. En los niveles de municipios del mapa, los de una provincia cubierta recogen sus emplazamientos con su número.
 _Evitar_: localidad, pueblo, ciudad, término municipal
 
 **Capital de municipio**:
@@ -73,7 +73,7 @@ Una de las 50 provincias, o Ceuta o Melilla. Su código son las dos primeras cif
 _Evitar_: región, comarca
 
 **Territorio compartido**:
-Terreno que el IGN no asigna a ningún municipio porque lo comparten varios, como las Bardenas Reales. Tiene provincia pero no municipio.
+Terreno que el IGN no asigna a ningún municipio porque lo comparten varios, como las Bardenas Reales. Tiene provincia pero no municipio. En Cataluña no hay ninguno: el ICGC la reparte entera entre sus municipios.
 _Evitar_: mancomunidad, comunidad (son solo parte del nombre de algunos)
 
 **Zona**:

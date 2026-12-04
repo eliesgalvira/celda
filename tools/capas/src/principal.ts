@@ -37,8 +37,9 @@ import { escribirZonas } from "./zonas.ts";
  * - `barrios`: descarga de Open Data BCN los límites de barrio y los guarda en el repositorio.
  * - `poblacion`: descarga de Open Data BCN el padrón más reciente y guarda los habitantes de
  *   cada barrio, con su área y su límite, donde los lee la web.
- * - `municipios`: descarga los límites de municipios y provincias del IGN y el padrón del INE, y
- *   los guarda en el repositorio junto a los barrios (ADR 0017).
+ * - `municipios`: descarga los límites de municipios y provincias del IGN, los de los municipios
+ *   de Cataluña del ICGC y el padrón del INE, y los guarda en el repositorio junto a los barrios
+ *   (ADR 0017).
  * - `capitales`: descarga del Nomenclátor Geográfico Básico de España del IGN la capital de cada
  *   municipio de esos límites y la guarda junto a ellos. Con ella va cada municipio a su punto
  *   en el mapa (`puntoDeMunicipio`).
@@ -219,7 +220,7 @@ const poblacion = Effect.gen(function* () {
 
 const municipios = Effect.gen(function* () {
   const opciones = yield* configMunicipios;
-  const { limites, padron } = yield* descargarMunicipios({
+  const { limites, padron, costura } = yield* descargarMunicipios({
     ...opciones,
     pausa: PAUSA_MUNICIPIOS,
   });
@@ -229,6 +230,14 @@ const municipios = Effect.gen(function* () {
     `${cuantos} municipios, ${limites.territorios.length - cuantos} territorios sin municipio`,
     `y ${limites.provincias.length} provincias del IGN del ${limites.fuente.fecha} en ${opciones.municipios}`,
   );
+  for (const interior of limites.fuente.interiores ?? []) {
+    yield* Effect.log(
+      `Los límites entre los municipios de ${interior.provincias.join(", ")} son de ${interior.producto} del ${interior.fecha} (${interior.atribucion}):`,
+      `${costura.extremos} extremos llevados al contorno del IGN, ${costura.extremosEnSuJunta} sin moverlos y el que más, ${costura.mayorTrasladoMetros.toFixed(1)} m;`,
+      `${costura.verticesRecortados} vértices recortados, ${costura.verticesDeBucles} de bucles, ${costura.lineasFuera} líneas fuera, ${costura.lineasSinJunta} sin junta,`,
+      `${costura.huecos} huecos y ${costura.solapes} solapes del IGN`,
+    );
+  }
   yield* Effect.log(
     `${habitantes} habitantes a ${padron.fuente.referencia} (INE, ${padron.fuente.publicada}) en ${opciones.padron}`,
   );
