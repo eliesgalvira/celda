@@ -5,8 +5,14 @@ import {
 } from "@celda/dominio/ejercicio";
 import { assert, describe, it } from "@effect/vitest";
 
-import { FUENTE_DE_BARRIOS, FUENTES_DE_PRUEBA } from "../capa/pruebas.ts";
-import { type ContextoDeTabla, csvDeTabla, nombreDeFichero, tablaDelEjercicio } from "./tabla.ts";
+import { FUENTE_DE_BARRIOS, FUENTE_DEL_ICGC, FUENTES_DE_PRUEBA } from "../capa/pruebas.ts";
+import {
+  citaDeLimites,
+  type ContextoDeTabla,
+  csvDeTabla,
+  nombreDeFichero,
+  tablaDelEjercicio,
+} from "./tabla.ts";
 
 const ENTRADA: EntradaDelEjercicio = {
   habitantes: 12_479,
@@ -89,9 +95,27 @@ describe("tabla del ejercicio", () => {
       "Padrón a 2025-01-01, INE (CC BY 4.0). Elaboración propia con datos extraídos del sitio web del INE: www.ine.es",
     );
     assert.strictEqual(deMagnitud("Habitantes")?.fecha, "2025-12-11");
+    assert.strictEqual(deMagnitud("Área")?.fuente, "Calculada con los límites sin simplificar");
+  });
+
+  it("en un municipio de Cataluña cita también al ICGC, de quien son sus límites con los vecinos", () => {
+    const conIcgc = { ...FUENTES_DE_PRUEBA.municipios, interiores: [FUENTE_DEL_ICGC] };
+    const cita = (codigo: string) =>
+      citaDeLimites({
+        tipo: "municipio",
+        codigo,
+        limites: conIcgc,
+        poblacion: FUENTES_DE_PRUEBA.padron,
+      });
     assert.strictEqual(
-      deMagnitud("Área")?.fuente,
-      "Calculada con los límites del IGN sin simplificar",
+      cita("08284"),
+      "Obra derivada de Base de Datos de Límites Jurisdiccionales de España 2026-08-10 CC-BY 4.0 ign.es" +
+        " y de Divisions administratives 2026-01-20, Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0",
+    );
+    // Fuera de Cataluña, solo el IGN.
+    assert.strictEqual(
+      cita("28079"),
+      "Obra derivada de Base de Datos de Límites Jurisdiccionales de España 2026-08-10 CC-BY 4.0 ign.es",
     );
   });
 

@@ -8,7 +8,7 @@ import type { ZonaBarrida } from "@celda/dominio/cobertura";
 import type { Ficha } from "@celda/dominio/ficha";
 import { LICENCIAS } from "@celda/dominio/licencias";
 import { repartirEnLotes } from "@celda/dominio/lotes";
-import type { FuenteDeMunicipios } from "@celda/dominio/municipio";
+import type { FuenteDeLimitesInteriores, FuenteDeMunicipios } from "@celda/dominio/municipio";
 import {
   type CapaDeProvincia,
   combinacionesDeSituados,
@@ -124,6 +124,21 @@ export const FUENTE_DE_MUNICIPIOS: FuenteDeMunicipios = {
   enlace: "https://www.ign.es/atom/dataset_feeds/lin_lim_mun.es.xml",
   fecha: "2026-08-10",
   huella: "sha256:prueba",
+};
+
+/**
+ * La fuente de los límites entre los municipios de Cataluña, como la da la página del ICGC. Las
+ * capas de antes del 04/12/2026 no la llevan.
+ */
+export const FUENTE_DEL_ICGC: FuenteDeLimitesInteriores = {
+  atribucion: "Institut Cartogràfic i Geològic de Catalunya",
+  producto: "Divisions administratives",
+  licencia: "CC BY 4.0",
+  enlace:
+    "https://www.icgc.cat/ca/Geoinformacio-i-mapes/Dades-i-productes/Geoinformacio-cartografica/Divisions-administratives",
+  fecha: "2026-01-20",
+  huella: "sha256:prueba",
+  provincias: ["08", "17", "25", "43"],
 };
 
 /** Las fuentes que cita el resumen de prueba. */

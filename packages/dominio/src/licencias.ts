@@ -60,6 +60,13 @@ export const LICENCIAS: Licencias = {
       enlace: "https://www.scne.es/",
     },
     {
+      datos: "Límites entre los municipios de Cataluña del ICGC",
+      condiciones: "CC BY 4.0",
+      credito:
+        "Obra derivada de Divisions administratives del Institut Cartogràfic i Geològic de Catalunya (ICGC), usada con licencia CC BY 4.0",
+      enlace: "https://www.icgc.cat/",
+    },
+    {
       datos: "Capitales de municipio del Nomenclátor Geográfico Básico de España del IGN",
       condiciones: "CC BY 4.0",
       credito: "Obra derivada del Nomenclátor Geográfico Básico de España del IGN (ign.es)",

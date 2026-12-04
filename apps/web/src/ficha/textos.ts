@@ -4,7 +4,7 @@ import { enumerar } from "@celda/dominio/enumerar";
 import type { EstacionDeFicha, Ficha, OrigenDeFicha } from "@celda/dominio/ficha";
 import { bloque, llano, marcado, termino, type TextoMarcado } from "@celda/dominio/glosario";
 import { nombreDeLugarDeMunicipio, nombreDeLugarDeProvincia } from "@celda/dominio/nombreDeLugar";
-import type { Lugar } from "@celda/dominio/municipio";
+import { fuenteDeLosInteriores, type Lugar } from "@celda/dominio/municipio";
 import type { Fuente } from "@celda/dominio/observacion";
 
 import type { ComparacionConCapa } from "./marcaDeAgua.ts";
@@ -96,16 +96,28 @@ export const nombreDeZona = (zona: {
   return CIUDADES_AUTONOMAS.has(codigo) ? deProvincia : `la provincia de ${deProvincia}`;
 };
 
+/** El sitio de un enlace, sin «www.»: «icgc.cat». */
+const sitioDe = (enlace: string): string =>
+  URL.canParse(enlace) ? new URL(enlace).hostname.replace(/^www\./u, "") : enlace;
+
 /**
  * El crédito del municipio y la provincia, en la forma que piden las condiciones del IGN para
- * una obra derivada: producto, fecha, licencia y atribución.
+ * una obra derivada: producto, fecha, licencia y atribución. En una provincia cuyos límites entre
+ * municipios salen de otra fuente, como el ICGC en Cataluña, la cita también.
  */
 export const creditoDelLugar = (ficha: Ficha): string | undefined => {
   const fuente = ficha.lugar?.fuente;
   if (fuente === undefined) return undefined;
-  const fecha = Date.parse(`${fuente.fecha}T12:00:00Z`);
-  const cuando = Number.isNaN(fecha) ? fuente.fecha : fechaCorta(fecha);
-  return `Municipio y provincia: obra derivada de ${fuente.producto} ${cuando}, ${fuente.licencia}, ${fuente.atribucion} (ign.es).`;
+  const cita = (de: { readonly producto: string; readonly fecha: string }) => {
+    const fecha = Date.parse(`${de.fecha}T12:00:00Z`);
+    return `${de.producto} ${Number.isNaN(fecha) ? de.fecha : fechaCorta(fecha)}`;
+  };
+  const interior = fuenteDeLosInteriores(fuente, ficha.lugar?.provincia?.codigo);
+  const deInteriores =
+    interior === undefined
+      ? ""
+      : `, y de ${cita(interior)}, ${interior.licencia}, ${interior.atribucion} (${sitioDe(interior.enlace)})`;
+  return `Municipio y provincia: obra derivada de ${cita(fuente)}, ${fuente.licencia}, ${fuente.atribucion} (ign.es)${deInteriores}.`;
 };
 
 const NOMBRE_ESTADO: Readonly<Record<Estado, string>> = {

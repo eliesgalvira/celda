@@ -1,6 +1,6 @@
 # Licencias: CC0 para los datos y las aportaciones, 0BSD para el código y créditos de terceros
 
-Estado: aceptada el 02/10/2026, con las decisiones del usuario del mismo día. Responde a la nota de licencias que dejaron el ADR 0009 y `../arquitectura.md`. `LICENSE` y `LICENCIA-DATOS.md` están en la raíz desde el 25/10/2026, cuando Celda pasó a su propio repositorio. El titular del código es «Los autores de Celda». Revisada el 03/10/2026 con el [ADR 0022](0022-mapa-base-como-google-y-foto-aerea.md): la tabla suma la ortofoto PNOA de la foto aérea. Revisada el 06/10/2026 con el ADR 0017: suma las capitales del Nomenclátor del IGN. Revisada el 20/10/2026 con la retirada del [ADR 0005](0005-simulaciones-puras-interfaz-fija.md): Celda ya no tiene simulaciones, así que lo propio deja de contarlas, también en el texto de las licencias que acompaña a cada publicación.
+Estado: aceptada el 02/10/2026, con las decisiones del usuario del mismo día. Responde a la nota de licencias que dejaron el ADR 0009 y `../arquitectura.md`. `LICENSE` y `LICENCIA-DATOS.md` están en la raíz desde el 25/10/2026, cuando Celda pasó a su propio repositorio. El titular del código es «Los autores de Celda». Revisada el 03/10/2026 con el [ADR 0022](0022-mapa-base-como-google-y-foto-aerea.md): la tabla suma la ortofoto PNOA de la foto aérea. Revisada el 06/10/2026 con el ADR 0017: suma las capitales del Nomenclátor del IGN. Revisada el 20/10/2026 con la retirada del [ADR 0005](0005-simulaciones-puras-interfaz-fija.md): Celda ya no tiene simulaciones, así que lo propio deja de contarlas, también en el texto de las licencias que acompaña a cada publicación. Revisada el 04/12/2026 con el ADR 0017: suma los límites entre los municipios de Cataluña del ICGC.
 
 ## Contexto
 
@@ -16,6 +16,7 @@ Celda será abierta del todo, y el usuario pidió «la más abierta» para lo qu
 |---|---|---|
 | Registro oficial (Infoantenas) | Ley 37/2007 y condiciones generales de reutilización del ministerio: citar la fuente, no desnaturalizar, dar la fecha y no sugerir que el ministerio lo apoya | «Origen de los datos: Ministerio para la Transformación Digital y de la Función Pública (Infoantenas)», con la fecha de consulta (investigación del registro, apartado 3) |
 | Límites de provincias y municipios del IGN | CC BY 4.0 | «Obra derivada de …», como piden sus condiciones (ADR 0017) |
+| Límites entre los municipios de Cataluña del ICGC | CC BY 4.0 | «Obra derivada de Divisions administratives <fecha>, Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0», la fórmula que da el ICGC para lo derivado de su geoinformación (ADR 0017) |
 | Capitales de municipio del Nomenclátor Geográfico Básico de España del IGN | CC BY 4.0 | «Obra derivada de Nomenclátor Geográfico Básico de España <fecha> CC-BY 4.0 ign.es», con el punto de cada municipio (ADR 0017) |
 | Padrón del INE | CC BY 4.0 | «Elaboración propia con datos extraídos del sitio web del INE: www.ine.es», con la fecha |
 | Barrios y población de Open Data BCN | CC BY 4.0 | «Ajuntament de Barcelona», con la licencia y la fecha (ADR 0004) |

@@ -8,12 +8,18 @@ import {
   creditoDeBarrios,
   creditoDeCapitales,
   creditoDeMunicipios,
+  creditosDeLimitesInteriores,
   estadoDeCarga,
   estadoDeLaVista,
   textoDatosDelMapa,
 } from "./estado.ts";
 import { BARCELONA, estados, GIRONA, MUNDO, NOCHE, RESUMEN } from "./pruebasNacional.ts";
-import { FUENTE_DE_BARRIOS, FUENTE_DE_MUNICIPIOS, resumenDePrueba } from "./pruebas.ts";
+import {
+  FUENTE_DE_BARRIOS,
+  FUENTE_DE_MUNICIPIOS,
+  FUENTE_DEL_ICGC,
+  resumenDePrueba,
+} from "./pruebas.ts";
 import {
   OrigenNoResponde,
   CapaNoDescargada,
@@ -84,6 +90,21 @@ describe("estado de la capa", () => {
         enlace: "https://www.ign.es/wfs-inspire/ngbe?service=WFS&request=GetCapabilities",
         detalle: "Dónde va cada municipio, junto a su capital en el Nomenclátor del IGN",
       },
+    );
+  });
+
+  it("el crédito del ICGC va aparte, como obra derivada, y una capa de antes no lo lleva", () => {
+    assert.deepStrictEqual(creditosDeLimitesInteriores(FUENTE_DE_MUNICIPIOS), []);
+    assert.deepStrictEqual(
+      creditosDeLimitesInteriores({ ...FUENTE_DE_MUNICIPIOS, interiores: [FUENTE_DEL_ICGC] }),
+      [
+        {
+          texto:
+            "Obra derivada de Divisions administratives ene 2026, Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0",
+          enlace: FUENTE_DEL_ICGC.enlace,
+          detalle: "Límites entre municipios, de Institut Cartogràfic i Geològic de Catalunya",
+        },
+      ],
     );
   });
 

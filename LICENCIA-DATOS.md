@@ -14,6 +14,7 @@ Estos datos conservan sus condiciones. Quien los reutilice desde Celda tiene que
 |---|---|---|
 | Registro oficial (Infoantenas) | Ley 37/2007 y condiciones generales de reutilización del ministerio: citar la fuente, no desnaturalizar, dar la fecha y no sugerir que el ministerio lo apoya | «Origen de los datos: Ministerio para la Transformación Digital y de la Función Pública (Infoantenas)», con la fecha de consulta (investigación del registro, apartado 3) |
 | Límites de provincias y municipios del IGN | CC BY 4.0 | «Obra derivada de …», como piden sus condiciones (ADR 0017) |
+| Límites entre los municipios de Cataluña del ICGC | CC BY 4.0 | «Obra derivada de Divisions administratives <fecha>, Institut Cartogràfic i Geològic de Catalunya, CC BY 4.0», la fórmula que da el ICGC para lo derivado de su geoinformación (ADR 0017) |
 | Capitales de municipio del Nomenclátor Geográfico Básico de España del IGN | CC BY 4.0 | «Obra derivada de Nomenclátor Geográfico Básico de España <fecha> CC-BY 4.0 ign.es», con el punto de cada municipio (ADR 0017) |
 | Padrón del INE | CC BY 4.0 | «Elaboración propia con datos extraídos del sitio web del INE: www.ine.es», con la fecha |
 | Barrios y población de Open Data BCN | CC BY 4.0 | «Ajuntament de Barcelona», con la licencia y la fecha (ADR 0004) |

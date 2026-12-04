@@ -1,5 +1,5 @@
 import type { FuenteDeBarrios } from "@celda/dominio/barrio";
-import type { FuenteDeMunicipios } from "@celda/dominio/municipio";
+import { type FuenteDeMunicipios, fuenteDeLosInteriores } from "@celda/dominio/municipio";
 import { type Compania, NOMBRE_COMPANIA } from "@celda/dominio/compania";
 import {
   type Certeza,
@@ -68,11 +68,21 @@ export type OrigenDeLaZona =
       readonly poblacion: FuenteDePoblacion;
     };
 
-/** Cómo se cita el límite de la zona: el IGN pide su fórmula para una obra derivada. */
-export const citaDeLimites = (origen: OrigenDeLaZona): string =>
-  origen.tipo === "barrio"
-    ? `Límites de barrio, ${origen.limites.atribucion} (${origen.limites.licencia})`
-    : `Obra derivada de ${origen.limites.producto} ${origen.limites.fecha} CC-BY 4.0 ign.es`;
+/**
+ * Cómo se cita el límite de la zona: el IGN pide su fórmula para una obra derivada. En una
+ * provincia cuyos límites entre municipios salen de otra fuente, como el ICGC en Cataluña, se cita
+ * también.
+ */
+export const citaDeLimites = (origen: OrigenDeLaZona): string => {
+  if (origen.tipo === "barrio") {
+    return `Límites de barrio, ${origen.limites.atribucion} (${origen.limites.licencia})`;
+  }
+  const delIgn = `Obra derivada de ${origen.limites.producto} ${origen.limites.fecha} CC-BY 4.0 ign.es`;
+  const interior = fuenteDeLosInteriores(origen.limites, origen.codigo.slice(0, 2));
+  return interior === undefined
+    ? delIgn
+    : `${delIgn} y de ${interior.producto} ${interior.fecha}, ${interior.atribucion}, ${interior.licencia}`;
+};
 
 /**
  * Cómo se citan los habitantes: el padrón, su fecha de referencia, quién lo publica y su licencia.
@@ -195,7 +205,7 @@ export const tablaDelEjercicio = (
             fuente:
               origen.tipo === "barrio"
                 ? "Calculada con los límites"
-                : "Calculada con los límites del IGN sin simplificar",
+                : "Calculada con los límites sin simplificar",
             fecha: origen.limites.fecha,
           },
           {

@@ -119,6 +119,45 @@ describe("textos de la ficha", () => {
     assert.isUndefined(creditoDelLugar(FICHA));
   });
 
+  it("en Cataluña el crédito del lugar cita también al ICGC, y fuera de ella no", () => {
+    const fuente = {
+      ...IGN,
+      interiores: [
+        {
+          atribucion: "Institut Cartogràfic i Geològic de Catalunya",
+          producto: "Divisions administratives",
+          licencia: "CC BY 4.0",
+          enlace:
+            "https://www.icgc.cat/ca/Geoinformacio-i-mapes/Dades-i-productes/Geoinformacio-cartografica/Divisions-administratives",
+          fecha: "2026-01-20",
+          huella: "sha256:prueba",
+          provincias: ["08", "17", "25", "43"],
+        },
+      ],
+    };
+    const en = (municipio: string, provincia: string): Ficha => ({
+      ...FICHA,
+      lugar: {
+        municipio: { codigo: municipio, nombre: "Municipio" },
+        provincia: { codigo: provincia, nombre: "Provincia" },
+        fuente,
+      },
+    });
+    const delIgn =
+      "Municipio y provincia: obra derivada de Base de Datos de Límites Jurisdiccionales de " +
+      "España 10 ago 2026, CC BY 4.0, Instituto Geográfico Nacional (ign.es)";
+    assert.strictEqual(
+      creditoDelLugar(en("08019", "08")),
+      `${delIgn}, y de Divisions administratives 20 ene 2026, CC BY 4.0, Institut Cartogràfic i Geològic de Catalunya (icgc.cat).`,
+    );
+    assert.strictEqual(creditoDelLugar(en("22054", "22")), `${delIgn}.`);
+    // En un territorio sin provincia no hay límites de dentro que citar.
+    assert.strictEqual(
+      creditoDelLugar({ ...FICHA, lugar: { municipio: null, provincia: null, fuente } }),
+      `${delIgn}.`,
+    );
+  });
+
   it("el título es la calle y el número, sin el municipio ni la provincia", () => {
     assert.strictEqual(tituloDe(FICHA), "CL Rossello, 353");
     assert.strictEqual(tituloDe({ ...FICHA, direccion: "" }), "Emplazamiento sin dirección");

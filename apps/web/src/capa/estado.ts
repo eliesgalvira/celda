@@ -2,7 +2,11 @@ import { centroDelRectangulo, contiene, ESPANA } from "@celda/dominio/area";
 import type { FuenteDeBarrios } from "@celda/dominio/barrio";
 import { distanciaALosDatos, seCortan } from "@celda/dominio/cobertura";
 import { marcado, termino, type TextoMarcado } from "@celda/dominio/glosario";
-import type { FuenteDeCapitales, FuenteDeMunicipios } from "@celda/dominio/municipio";
+import type {
+  FuenteDeCapitales,
+  FuenteDeLimitesInteriores,
+  FuenteDeMunicipios,
+} from "@celda/dominio/municipio";
 import type { ResumenLeido } from "@celda/dominio/provincias";
 import type { Credito } from "@celda/ui/Atribucion.tsx";
 import * as Cause from "effect/Cause";
@@ -143,6 +147,28 @@ const creditoDelIgn = (
 /** El crédito de los límites de municipios y provincias. */
 export const creditoDeMunicipios = (fuente: FuenteDeMunicipios): Credito =>
   creditoDelIgn(fuente, "Provincias y municipios de cada emplazamiento, con los límites del IGN");
+
+/**
+ * El crédito de una fuente de límites entre municipios que no es el IGN, como la base municipal
+ * del ICGC en Cataluña: «Obra derivada de <producto> <fecha>, <quien lo publica>, <licencia>», la
+ * fórmula que da el ICGC para lo derivado de su geoinformación (ADR 0017).
+ */
+const creditoDeInteriores = (fuente: FuenteDeLimitesInteriores): Credito => {
+  const fecha = Date.parse(`${fuente.fecha}T12:00:00Z`);
+  const cuando = Number.isNaN(fecha) ? fuente.fecha : MES.format(fecha).replace(".", "");
+  return {
+    texto: `Obra derivada de ${fuente.producto} ${cuando}, ${fuente.atribucion}, ${fuente.licencia}`,
+    enlace: fuente.enlace,
+    detalle: `Límites entre municipios, de ${fuente.atribucion}`,
+  };
+};
+
+/**
+ * Los créditos de los límites entre municipios que no salen del IGN. Una capa de antes del
+ * 04/12/2026 no trae ninguno.
+ */
+export const creditosDeLimitesInteriores = (fuente: FuenteDeMunicipios): ReadonlyArray<Credito> =>
+  (fuente.interiores ?? []).map(creditoDeInteriores);
 
 /** El crédito de las capitales, junto a las que va cada municipio (ADR 0017). */
 export const creditoDeCapitales = (fuente: FuenteDeCapitales): Credito =>

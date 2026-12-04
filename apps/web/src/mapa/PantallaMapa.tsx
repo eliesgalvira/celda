@@ -34,6 +34,7 @@ import {
   creditoDeBarrios,
   creditoDeCapitales,
   creditoDeMunicipios,
+  creditosDeLimitesInteriores,
   dondeHayDatos,
   type EstadoCapa,
   estadoDeCarga,
@@ -598,6 +599,7 @@ export function PantallaMapa() {
       : [
           ...delCallejero,
           creditoDeMunicipios(fuentes.municipios),
+          ...creditosDeLimitesInteriores(fuentes.municipios),
           creditoDeCapitales(fuentes.capitales),
           ...(conBarrios() ? [creditoDeBarrios(fuentes.barrios)] : []),
           ...deLosLogos,
