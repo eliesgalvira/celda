@@ -142,10 +142,6 @@ const sitioDeLaVista = (
       };
 };
 
-/** Lo que dice la cabecera de lo que se ve, o `undefined` mientras no se sepa (`sitioDeLaVista`). */
-export const lugarDeLaVista = (vista: Vista | undefined, zonas: ZonasDelMapa): string | undefined =>
-  sitioDeLaVista(vista, zonas)?.nombre;
-
 /** Cómo se descargan las provincias y sus contornos. En las pruebas, con respuestas de prueba. */
 export interface CargasDeZonas {
   readonly provincias: Effect.Effect<ProvinciasDeZonas, ZonasNoCargadas>;
