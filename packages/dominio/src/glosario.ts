@@ -407,10 +407,6 @@ export const juntar = (texto: TextoMarcado): TextoMarcado =>
 /** El texto tal cual se lee, sin marcas: para nombres accesibles y pruebas. */
 export const textoPlano = (texto: TextoMarcado): string => texto.map((f) => f.texto).join("");
 
-/** Los términos marcados en unos textos, en orden de lectura. */
-export const terminosDe = (textos: ReadonlyArray<TextoMarcado>): ReadonlyArray<Termino> =>
-  textos.flatMap((texto) => texto.flatMap((f) => (f.termino === undefined ? [] : [f.termino])));
-
 /**
  * Un bloque de textos que se leen en orden, como una sección del panel. Cada texto que pasa por
  * él conserva marcados solo los términos que aún no habían salido en el bloque, así que un
