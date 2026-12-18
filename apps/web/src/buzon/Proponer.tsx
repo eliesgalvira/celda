@@ -10,6 +10,7 @@ import { type Compania, NOMBRE_COMPANIA } from "@celda/dominio/compania";
 import { Acciones, Boton } from "@celda/ui/Boton.tsx";
 import { AreaDeTexto, Casillas, Segmentado, Selector } from "@celda/ui/Eleccion.tsx";
 import { Nota } from "@celda/ui/medir/Medir.tsx";
+import { recursoFijo } from "@celda/ui/recurso.ts";
 import { Termino } from "@celda/ui/termino/Termino.tsx";
 import * as Exit from "effect/Exit";
 import { createMemo, createSignal, Show, untrack, useContext } from "solid-js";
@@ -73,6 +74,15 @@ export function Proponer(props: ProponerProps) {
   const [companias, setCompanias] = createSignal<ReadonlyArray<Compania>>([]);
   const [nota, setNota] = createSignal("");
   const [borrador, setBorrador] = createSignal<CorreccionPropuesta>();
+  // Conserva el identificador y la fecha del borrador entre «Volver» y «Revisar y enviar» para
+  // que la deduplicación por `id` del buzón siga cubriendo el reintento tras un fallo ambiguo.
+  let identidadDelBorrador: { readonly id: string; readonly creada: number } | undefined;
+  let preparando = false;
+  let vivo = true;
+
+  recursoFijo("buzon:proponer", () => () => {
+    vivo = false;
+  });
 
   const punto = createMemo(() => {
     const referencia = ubicacion.referencia();
@@ -107,22 +117,28 @@ export function Proponer(props: ProponerProps) {
 
   const revisar = () => {
     const propuesto = cambio();
-    if (propuesto === undefined) return;
+    if (propuesto === undefined || preparando) return;
     const escrita = nota().trim();
-    void datos
-      .runPromiseExit(
-        nuevaAportacion({
-          tipo: "correccion-propuesta",
-          esquema: ESQUEMA_CORRECCION_PROPUESTA,
-          origen: props.emplazamiento === undefined ? "mapa" : "ficha",
-          emplazamiento: props.emplazamiento?.clave ?? null,
-          cambio: propuesto,
-          nota: escrita === "" ? null : escrita,
-        }),
-      )
-      .then((salida) => {
-        if (Exit.isSuccess(salida)) setBorrador(salida.value);
-      });
+    const contenido: Omit<CorreccionPropuesta, "id" | "creada"> = {
+      tipo: "correccion-propuesta",
+      esquema: ESQUEMA_CORRECCION_PROPUESTA,
+      origen: props.emplazamiento === undefined ? "mapa" : "ficha",
+      emplazamiento: props.emplazamiento?.clave ?? null,
+      cambio: propuesto,
+      nota: escrita === "" ? null : escrita,
+    };
+    if (identidadDelBorrador !== undefined) {
+      setBorrador({ ...contenido, ...identidadDelBorrador });
+      return;
+    }
+    preparando = true;
+    void datos.runPromiseExit(nuevaAportacion(contenido)).then((salida) => {
+      preparando = false;
+      if (vivo && Exit.isSuccess(salida)) {
+        identidadDelBorrador = { id: salida.value.id, creada: salida.value.creada };
+        setBorrador(salida.value);
+      }
+    });
   };
 
   const sinPunto = (
@@ -219,7 +235,10 @@ export function Proponer(props: ProponerProps) {
           aportacion={propuesta()}
           textoSalir="Volver"
           alSalir={() => setBorrador(undefined)}
-          alTerminar={() => props.alSalir()}
+          alTerminar={() => {
+            identidadDelBorrador = undefined;
+            props.alSalir();
+          }}
         />
       )}
     </Show>

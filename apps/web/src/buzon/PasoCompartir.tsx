@@ -3,6 +3,7 @@ import { DEDICACION_CC0 } from "@celda/dominio/licencias";
 import { Aviso } from "@celda/ui/Aviso.tsx";
 import { Acciones, Boton } from "@celda/ui/Boton.tsx";
 import { DedicacionCc0, QueSale, ResultadoDelEnvio } from "@celda/ui/buzon/Compartir.tsx";
+import { recursoFijo } from "@celda/ui/recurso.ts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -40,17 +41,26 @@ export interface PasoCompartirProps {
 export function PasoCompartir(props: PasoCompartirProps) {
   const datos = usarDatos();
   const [estado, setEstado] = createSignal<EstadoDelEnvio>({ tipo: "listo" });
+  let enviandoEnVuelo = false;
+  let vivo = true;
+
+  recursoFijo("buzon:compartir", () => () => {
+    vivo = false;
+  });
 
   const enviar = () => {
-    if (estado().tipo === "enviando") return;
+    if (enviandoEnVuelo || estado().tipo === "enviando" || estado().tipo === "enviada") return;
+    enviandoEnVuelo = true;
     setEstado({ tipo: "enviando" });
     void datos
       .runPromiseExit(Effect.flatMap(Sincronizacion, (s) => s.compartir(props.aportacion)))
       .then((salida) => {
         if (Exit.isSuccess(salida)) {
-          setEstado({ tipo: "enviada", compartidaEl: salida.value.compartidaEl });
+          if (vivo) setEstado({ tipo: "enviada", compartidaEl: salida.value.compartidaEl });
           return;
         }
+        enviandoEnVuelo = false;
+        if (!vivo) return;
         const fallo = Option.getOrUndefined(Cause.findErrorOption(salida.cause));
         setEstado({
           tipo: "fallo",
@@ -99,7 +109,13 @@ export function PasoCompartir(props: PasoCompartirProps) {
           <Boton variante="destacado" cargando={estado().tipo === "enviando"} onClick={enviar}>
             {estado().tipo === "fallo" ? "Intentar otra vez" : "Enviar al dominio público"}
           </Boton>
-          <Boton variante="secundario" onClick={() => props.alSalir()}>
+          <Boton
+            variante="secundario"
+            disabled={estado().tipo === "enviando"}
+            onClick={() => {
+              if (!enviandoEnVuelo && estado().tipo !== "enviando") props.alSalir();
+            }}
+          >
             {props.textoSalir}
           </Boton>
         </Show>
