@@ -41,34 +41,55 @@ function ConUbicacion(props: { readonly alSalir: () => void }) {
   );
 }
 
+function montarConBuzon() {
+  const idsEnviados: Array<string> = [];
+  const buzon = new Map<string, AportacionCompartible>();
+  let resolverEnvio:
+    | ((resultado: Effect.Effect<{ readonly nueva: boolean }, BuzonSinRespuesta>) => void)
+    | undefined;
+  let ultimaFueNueva = false;
+
+  const remoto: BuzonRemoto = {
+    pedirIdentidad: Effect.succeed("identidad-1.firma"),
+    enviar: (_identidad, aportacion: AportacionCompartible) =>
+      Effect.callback<{ readonly nueva: boolean }, BuzonSinRespuesta>((reanudar) => {
+        idsEnviados.push(aportacion.id);
+        // Regla del buzón (`por_id`): el primer envío con un UUID gana y los siguientes devuelven `nueva: false`.
+        ultimaFueNueva = !buzon.has(aportacion.id);
+        if (ultimaFueNueva) buzon.set(aportacion.id, aportacion);
+        resolverEnvio = reanudar;
+      }),
+  };
+
+  const entorno = ubicacionDePrueba();
+  const servicios = Layer.mergeAll(
+    entorno.capa,
+    capaDePrueba([]),
+    fichasDePrueba().capa,
+    sincronizacionCon(Effect.succeed(remoto)).pipe(Layer.provide(entorno.almacen.capa)),
+  );
+
+  const pantalla = render(() => (
+    <ProveedorDeDatos servicios={servicios}>
+      <ConUbicacion alSalir={() => undefined} />
+    </ProveedorDeDatos>
+  ));
+
+  return {
+    ...pantalla,
+    entorno,
+    idsEnviados,
+    buzon,
+    fallarEnvio: () =>
+      resolverEnvio?.(Effect.fail(new BuzonSinRespuesta({ motivo: "sin conexión" }))),
+    confirmarEnvio: () => resolverEnvio?.(Effect.succeed({ nueva: ultimaFueNueva })),
+  };
+}
+
 describe("Proponer y PasoCompartir: protección durante el envío", () => {
-  it("deshabilita Volver mientras se envía y conserva el mismo id al volver tras un fallo", async () => {
-    const idsEnviados: Array<string> = [];
-    let resolverEnvio:
-      | ((resultado: Effect.Effect<{ readonly nueva: boolean }, BuzonSinRespuesta>) => void)
-      | undefined;
-    const remoto: BuzonRemoto = {
-      pedirIdentidad: Effect.succeed("identidad-1.firma"),
-      enviar: (_identidad, aportacion: AportacionCompartible) =>
-        Effect.callback<{ readonly nueva: boolean }, BuzonSinRespuesta>((reanudar) => {
-          idsEnviados.push(aportacion.id);
-          resolverEnvio = reanudar;
-        }),
-    };
-
-    const entorno = ubicacionDePrueba();
-    const servicios = Layer.mergeAll(
-      entorno.capa,
-      capaDePrueba([]),
-      fichasDePrueba().capa,
-      sincronizacionCon(Effect.succeed(remoto)).pipe(Layer.provide(entorno.almacen.capa)),
-    );
-
-    const { getByRole, queryByRole, unmount } = render(() => (
-      <ProveedorDeDatos servicios={servicios}>
-        <ConUbicacion alSalir={() => undefined} />
-      </ProveedorDeDatos>
-    ));
+  it("deshabilita Volver mientras se envía y conserva el mismo id al reintentar sin cambios", async () => {
+    const { getByRole, queryByRole, unmount, idsEnviados, buzon, fallarEnvio, confirmarEnvio } =
+      montarConBuzon();
 
     // Selecciona «Ya no existe» y pasa a la pantalla de confirmación.
     fireEvent.click(getByRole("radio", { name: "Ya no existe" }));
@@ -94,13 +115,13 @@ describe("Proponer y PasoCompartir: protección durante el envío", () => {
     assert.isNull(queryByRole("button", { name: "Revisar y enviar" }));
 
     // Falla la red (caso ambiguo donde el buzón podría haber recibido el UUID): Volver se reactiva.
-    resolverEnvio?.(Effect.fail(new BuzonSinRespuesta({ motivo: "sin conexión" })));
+    fallarEnvio();
     await esperar(() => {
       const volver = getByRole("button", { name: "Volver" });
       assert.isFalse(volver.hasAttribute("disabled"));
     });
 
-    // Al volver al formulario y pasar otra vez a revisar, conserva el mismo UUID.
+    // Al volver al formulario sin cambiar nada y revisar otra vez, conserva el mismo UUID.
     fireEvent.click(getByRole("button", { name: "Volver" }));
     await esperar(() => {
       assert.isDefined(queryByRole("button", { name: "Revisar y enviar" }));
@@ -113,12 +134,72 @@ describe("Proponer y PasoCompartir: protección durante el envío", () => {
     await esperar(() => {
       assert.lengthOf(idsEnviados, 2);
     });
-    resolverEnvio?.(Effect.succeed({ nueva: false }));
+    confirmarEnvio();
     await esperar(() => {
       assert.isDefined(queryByRole("button", { name: "Hecho" }));
     });
 
     assert.strictEqual(idsEnviados[0], idsEnviados[1]);
+    assert.strictEqual(buzon.size, 1);
+    unmount();
+  });
+
+  it("genera un id nuevo si se modifica la propuesta tras volver de un envío fallido", async () => {
+    const {
+      getByRole,
+      queryByRole,
+      unmount,
+      entorno,
+      idsEnviados,
+      buzon,
+      fallarEnvio,
+      confirmarEnvio,
+    } = montarConBuzon();
+
+    // Primer intento: llega al buzón con nota vacía, pero se pierde la respuesta.
+    fireEvent.click(getByRole("radio", { name: "Ya no existe" }));
+    flush();
+    fireEvent.click(getByRole("button", { name: "Revisar y enviar" }));
+    await esperar(() => {
+      assert.isDefined(queryByRole("button", { name: "Enviar al dominio público" }));
+    });
+    fireEvent.click(getByRole("button", { name: "Enviar al dominio público" }));
+    await esperar(() => {
+      assert.lengthOf(idsEnviados, 1);
+    });
+    fallarEnvio();
+    await esperar(() => {
+      const volver = getByRole("button", { name: "Volver" });
+      assert.isFalse(volver.hasAttribute("disabled"));
+    });
+
+    // Vuelve, añade una nota y reenvía: al cambiar el contenido, debe llevar otro UUID para que el
+    // buzón no descarte la nota por clave idempotente mientras la interfaz informa «Hecho».
+    fireEvent.click(getByRole("button", { name: "Volver" }));
+    await esperar(() => {
+      assert.isDefined(queryByRole("button", { name: "Revisar y enviar" }));
+    });
+    fireEvent.input(getByRole("textbox"), { target: { value: "Nota corregida" } });
+    flush();
+    fireEvent.click(getByRole("button", { name: "Revisar y enviar" }));
+    await esperar(() => {
+      assert.isDefined(queryByRole("button", { name: "Enviar al dominio público" }));
+    });
+    fireEvent.click(getByRole("button", { name: "Enviar al dominio público" }));
+    await esperar(() => {
+      assert.lengthOf(idsEnviados, 2);
+    });
+    confirmarEnvio();
+    await esperar(() => {
+      assert.isDefined(getByRole("button", { name: "Hecho" }));
+    });
+
+    const idModificado = idsEnviados[1]!;
+    assert.notStrictEqual(idsEnviados[0], idModificado);
+    assert.isTrue(entorno.almacen.compartidas().has(idModificado));
+    const local = entorno.almacen.guardadas().find((a) => a.id === idModificado);
+    assert.deepInclude(local, { nota: "Nota corregida" });
+    assert.deepStrictEqual(buzon.get(idModificado), local);
     unmount();
   });
 });

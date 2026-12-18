@@ -48,6 +48,40 @@ const SI_NO = [
   { valor: "no", etiqueta: "No está" },
 ] as const;
 
+type ContenidoPropuesta = Omit<CorreccionPropuesta, "id" | "creada">;
+
+const huellaCambio = (cambio: Cambio) => {
+  switch (cambio.tipo) {
+    case "posicion":
+      return {
+        tipo: cambio.tipo,
+        longitud: cambio.posicion.longitud,
+        latitud: cambio.posicion.latitud,
+      };
+    case "compania":
+      return { tipo: cambio.tipo, compania: cambio.compania, esta: cambio.esta };
+    case "ya-no-existe":
+      return { tipo: cambio.tipo };
+    case "falta":
+      return {
+        tipo: cambio.tipo,
+        longitud: cambio.posicion.longitud,
+        latitud: cambio.posicion.latitud,
+        companias: [...cambio.companias].toSorted(),
+      };
+  }
+};
+
+const huellaContenido = (contenido: ContenidoPropuesta): string =>
+  JSON.stringify({
+    tipo: contenido.tipo,
+    esquema: contenido.esquema,
+    origen: contenido.origen,
+    emplazamiento: contenido.emplazamiento,
+    cambio: huellaCambio(contenido.cambio),
+    nota: contenido.nota,
+  });
+
 export interface ProponerProps {
   /** El emplazamiento que se corrige, o nada para proponer uno que falta. */
   readonly emplazamiento: EmplazamientoACorregir | undefined;
@@ -74,9 +108,15 @@ export function Proponer(props: ProponerProps) {
   const [companias, setCompanias] = createSignal<ReadonlyArray<Compania>>([]);
   const [nota, setNota] = createSignal("");
   const [borrador, setBorrador] = createSignal<CorreccionPropuesta>();
-  // Conserva el identificador y la fecha del borrador entre «Volver» y «Revisar y enviar» para
-  // que la deduplicación por `id` del buzón siga cubriendo el reintento tras un fallo ambiguo.
-  let identidadDelBorrador: { readonly id: string; readonly creada: number } | undefined;
+  // Conserva el identificador y la fecha del borrador entre «Volver» y «Revisar y enviar» solo
+  // mientras el contenido serializado sea idéntico, para que la clave idempotente (`id`) del buzón
+  // cubra el reintento exacto tras un fallo ambiguo. Si se modifica algún campo, se genera un
+  // identificador nuevo: tras un envío con respuesta perdida pueden quedar en moderación tanto el
+  // borrador original como el modificado, pero nunca se descarta en silencio el cambio mientras la
+  // interfaz muestra «Hecho».
+  let borradorPrevio:
+    | { readonly huella: string; readonly id: string; readonly creada: number }
+    | undefined;
   let preparando = false;
   let vivo = true;
 
@@ -119,7 +159,7 @@ export function Proponer(props: ProponerProps) {
     const propuesto = cambio();
     if (propuesto === undefined || preparando) return;
     const escrita = nota().trim();
-    const contenido: Omit<CorreccionPropuesta, "id" | "creada"> = {
+    const contenido: ContenidoPropuesta = {
       tipo: "correccion-propuesta",
       esquema: ESQUEMA_CORRECCION_PROPUESTA,
       origen: props.emplazamiento === undefined ? "mapa" : "ficha",
@@ -127,15 +167,16 @@ export function Proponer(props: ProponerProps) {
       cambio: propuesto,
       nota: escrita === "" ? null : escrita,
     };
-    if (identidadDelBorrador !== undefined) {
-      setBorrador({ ...contenido, ...identidadDelBorrador });
+    const huella = huellaContenido(contenido);
+    if (borradorPrevio !== undefined && borradorPrevio.huella === huella) {
+      setBorrador({ ...contenido, id: borradorPrevio.id, creada: borradorPrevio.creada });
       return;
     }
     preparando = true;
     void datos.runPromiseExit(nuevaAportacion(contenido)).then((salida) => {
       preparando = false;
       if (vivo && Exit.isSuccess(salida)) {
-        identidadDelBorrador = { id: salida.value.id, creada: salida.value.creada };
+        borradorPrevio = { huella, id: salida.value.id, creada: salida.value.creada };
         setBorrador(salida.value);
       }
     });
@@ -236,7 +277,7 @@ export function Proponer(props: ProponerProps) {
           textoSalir="Volver"
           alSalir={() => setBorrador(undefined)}
           alTerminar={() => {
-            identidadDelBorrador = undefined;
+            borradorPrevio = undefined;
             props.alSalir();
           }}
         />
