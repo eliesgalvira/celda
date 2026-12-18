@@ -4,6 +4,7 @@ import {
   AportacionYaModerada,
   ContextoEnElBuzon,
   PaginaDeCola,
+  PaginaDePendientes,
   type TipoDeVeto,
 } from "@celda/dominio/moderacion";
 import * as Config from "effect/Config";
@@ -54,11 +55,11 @@ export type FalloDelBuzon = BuzonNoDisponible | ClaveNoValida;
 export class BuzonAdministrado extends Context.Service<
   BuzonAdministrado,
   {
-    /** Las pendientes después de `despuesDe` (`recibidaEl`), de la más antigua a la más reciente. */
+    /** Las pendientes a partir de `cursor`, de la más antigua a la más reciente. */
     readonly pendientes: (
-      despuesDe: number | null,
+      cursor: string | null,
       limite: number,
-    ) => Effect.Effect<PaginaDeCola, FalloDelBuzon>;
+    ) => Effect.Effect<PaginaDePendientes, FalloDelBuzon>;
     /** Lo que sabe el buzón de cada aportación, en el mismo orden (`CONTEXTOS_POR_LLAMADA` como mucho). */
     readonly contexto: (
       ids: ReadonlyArray<string>,
@@ -232,8 +233,14 @@ export const buzonAdministrado = (conexion: ConexionDelBuzon) =>
       const sinError = Option.none<Schema.Codec<never, never>>();
 
       return BuzonAdministrado.of({
-        pendientes: (despuesDe, limite) =>
-          llamar("query", "moderacion:pendientes", { despuesDe, limite }, PaginaDeCola, sinError),
+        pendientes: (cursor, limite) =>
+          llamar(
+            "query",
+            "moderacion:pendientes",
+            { cursor, limite },
+            PaginaDePendientes,
+            sinError,
+          ),
         contexto: (ids) =>
           llamar(
             "query",

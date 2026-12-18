@@ -6,6 +6,7 @@ import {
   type ContextoEnElBuzon,
   PAGINA_MAXIMA,
   type PaginaDeCola,
+  type PaginaDePendientes,
   puntoPropuesto,
   RADIO_CERCANOS_M,
 } from "@celda/dominio/moderacion";
@@ -80,16 +81,16 @@ export const pendientesDe = Effect.fn("Moderacion.pendientesDe")(function* (
 ) {
   const buzon = yield* BuzonAdministrado;
   const elegidas: Array<AportacionEnCola> = [];
-  let despuesDe: number | null = null;
+  let cursor: string | null = null;
   while (elegidas.length < filtro.limite) {
-    const pagina: PaginaDeCola = yield* buzon.pendientes(despuesDe, PAGINA_MAXIMA);
+    const pagina: PaginaDePendientes = yield* buzon.pendientes(cursor, PAGINA_MAXIMA);
     for (const aportacion of pagina.aportaciones) {
       if (filtro.tipos.length === 0 || filtro.tipos.includes(aportacion.contenido.tipo)) {
         elegidas.push(aportacion);
       }
     }
-    if (pagina.ultima === null) break;
-    despuesDe = pagina.ultima;
+    if (pagina.cursor === null) break;
+    cursor = pagina.cursor;
   }
   return elegidas.slice(0, filtro.limite);
 });

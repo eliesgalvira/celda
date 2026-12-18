@@ -1,7 +1,11 @@
 // Cada prueba es su propio punto de entrada y monta sus capas.
 // @effect-diagnostics strictEffectProvide:off
 import { assert, describe, it } from "@effect/vitest";
-import type { PaginaDeCola } from "@celda/dominio/moderacion";
+import {
+  PAGINA_MAXIMA,
+  type PaginaDeCola,
+  type PaginaDePendientes,
+} from "@celda/dominio/moderacion";
 import { makeFunctionReference } from "convex/server";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -44,7 +48,7 @@ describe("moderación", () => {
       const nada = yield* convex.query(moderacion.aceptadas, { despuesDe: null, limite: 100 });
       assert.deepStrictEqual(nada, { aportaciones: [], ultima: null });
       const pendientes = yield* convex.query(moderacion.pendientes, {
-        despuesDe: null,
+        cursor: null,
         limite: 100,
       });
       assert.lengthOf(pendientes.aportaciones, 2);
@@ -86,7 +90,7 @@ describe("moderación", () => {
       });
       assert.deepInclude(rechazada, { estado: "rechazada", motivo: "El punto cae en el mar" });
       assert.lengthOf(
-        (yield* convex.query(moderacion.pendientes, { despuesDe: null, limite: 10 })).aportaciones,
+        (yield* convex.query(moderacion.pendientes, { cursor: null, limite: 10 })).aportaciones,
         0,
       );
       const error = yield* Effect.flip(
@@ -116,7 +120,7 @@ describe("moderación", () => {
       });
       assert.deepStrictEqual([primero.nuevo, segundo.nuevo], [true, false]);
       assert.lengthOf((yield* tablas).vetos, 1);
-      const cola = yield* convex.query(moderacion.pendientes, { despuesDe: null, limite: 10 });
+      const cola = yield* convex.query(moderacion.pendientes, { cursor: null, limite: 10 });
       assert.deepStrictEqual(
         cola.aportaciones.map((a) => [a.identidad, a.vetada]),
         [[id, true]],
@@ -135,17 +139,70 @@ describe("moderación", () => {
           .mutation(buzon.enviarCorreccion, { identidad, correccion: enviada });
         avanzar(1000);
       }
-      const primera = yield* convex.query(moderacion.pendientes, { despuesDe: null, limite: 2 });
+      const primera = yield* convex.query(moderacion.pendientes, { cursor: null, limite: 2 });
       const segunda = yield* convex.query(moderacion.pendientes, {
-        despuesDe: primera.ultima,
+        cursor: primera.cursor,
         limite: 2,
       });
       assert.deepStrictEqual(
         [...primera.aportaciones, ...segunda.aportaciones].map((a) => a.id),
         enviadas.map((e) => e.id),
       );
-      assert.isNull(segunda.ultima);
+      assert.isNull(segunda.cursor);
     }).pipe(Effect.provide(TestConfect.layer)),
+  );
+
+  it.effect(
+    "la paginación de pendientes no omite filas que comparten el mismo milisegundo recibidaEl",
+    () =>
+      Effect.gen(function* () {
+        const convex = yield* TestConfect.TestConfect;
+        const identidadToken = yield* identidadDesde(IP);
+        const primera = correccion();
+        yield* convex
+          .desde(IP)
+          .mutation(buzon.enviarCorreccion, { identidad: identidadToken, correccion: primera });
+        // Siembra 200 filas adicionales en el mismo milisegundo exacto (201 en total).
+        const esperadas = [primera.id];
+        yield* Effect.promise(() =>
+          convex.crudo.run(async (ctx) => {
+            const [semilla] = await ctx.db.query("aportaciones").collect();
+            if (semilla === undefined) return;
+            for (let i = 0; i < PAGINA_MAXIMA; i++) {
+              const extra = correccion();
+              esperadas.push(extra.id);
+              await ctx.db.insert("aportaciones", {
+                id: extra.id,
+                tipo: semilla.tipo,
+                identidad: semilla.identidad,
+                huellaIp: semilla.huellaIp,
+                recibidaEl: semilla.recibidaEl,
+                contenido: { ...semilla.contenido, id: extra.id },
+                emplazamiento: semilla.emplazamiento,
+                estado: "pendiente",
+                moderadaEl: null,
+                motivo: null,
+              });
+            }
+          }),
+        );
+
+        const leidas: Array<string> = [];
+        const tamanos: Array<number> = [];
+        let cursor: string | null = null;
+        for (let vuelta = 0; vuelta < 10; vuelta++) {
+          const pagina: PaginaDePendientes = yield* convex.query(moderacion.pendientes, {
+            cursor,
+            limite: PAGINA_MAXIMA,
+          });
+          tamanos.push(pagina.aportaciones.length);
+          leidas.push(...pagina.aportaciones.map((a) => a.id));
+          if (pagina.cursor === null) break;
+          cursor = pagina.cursor;
+        }
+        assert.deepStrictEqual(tamanos, [PAGINA_MAXIMA, 1]);
+        assert.deepStrictEqual(leidas, esperadas);
+      }).pipe(Effect.provide(TestConfect.layer)),
   );
 
   it.effect("el contexto da el historial de quien envía y lo demás del mismo emplazamiento", () =>
@@ -343,7 +400,7 @@ describe("moderación", () => {
         convex.desde(IP).mutation(buzon.enviarCorreccion, { identidad, correccion: correccion() }),
       );
       assert.deepInclude(error, { _tag: "Vetada", que: "identidad" });
-      const cola = yield* convex.query(moderacion.pendientes, { despuesDe: null, limite: 10 });
+      const cola = yield* convex.query(moderacion.pendientes, { cursor: null, limite: 10 });
       assert.deepStrictEqual(
         cola.aportaciones.map((a) => a.vetada),
         [true, false],

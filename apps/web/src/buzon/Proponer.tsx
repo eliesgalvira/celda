@@ -10,6 +10,7 @@ import { type Compania, NOMBRE_COMPANIA } from "@celda/dominio/compania";
 import { Acciones, Boton } from "@celda/ui/Boton.tsx";
 import { AreaDeTexto, Casillas, Segmentado, Selector } from "@celda/ui/Eleccion.tsx";
 import { Nota } from "@celda/ui/medir/Medir.tsx";
+import { recursoFijo } from "@celda/ui/recurso.ts";
 import { Termino } from "@celda/ui/termino/Termino.tsx";
 import * as Exit from "effect/Exit";
 import { createMemo, createSignal, Show, untrack, useContext } from "solid-js";
@@ -47,6 +48,40 @@ const SI_NO = [
   { valor: "no", etiqueta: "No está" },
 ] as const;
 
+type ContenidoPropuesta = Omit<CorreccionPropuesta, "id" | "creada">;
+
+const huellaCambio = (cambio: Cambio) => {
+  switch (cambio.tipo) {
+    case "posicion":
+      return {
+        tipo: cambio.tipo,
+        longitud: cambio.posicion.longitud,
+        latitud: cambio.posicion.latitud,
+      };
+    case "compania":
+      return { tipo: cambio.tipo, compania: cambio.compania, esta: cambio.esta };
+    case "ya-no-existe":
+      return { tipo: cambio.tipo };
+    case "falta":
+      return {
+        tipo: cambio.tipo,
+        longitud: cambio.posicion.longitud,
+        latitud: cambio.posicion.latitud,
+        companias: [...cambio.companias].toSorted(),
+      };
+  }
+};
+
+const huellaContenido = (contenido: ContenidoPropuesta): string =>
+  JSON.stringify({
+    tipo: contenido.tipo,
+    esquema: contenido.esquema,
+    origen: contenido.origen,
+    emplazamiento: contenido.emplazamiento,
+    cambio: huellaCambio(contenido.cambio),
+    nota: contenido.nota,
+  });
+
 export interface ProponerProps {
   /** El emplazamiento que se corrige, o nada para proponer uno que falta. */
   readonly emplazamiento: EmplazamientoACorregir | undefined;
@@ -73,6 +108,21 @@ export function Proponer(props: ProponerProps) {
   const [companias, setCompanias] = createSignal<ReadonlyArray<Compania>>([]);
   const [nota, setNota] = createSignal("");
   const [borrador, setBorrador] = createSignal<CorreccionPropuesta>();
+  // Conserva el identificador y la fecha del borrador entre «Volver» y «Revisar y enviar» solo
+  // mientras el contenido serializado sea idéntico, para que la clave idempotente (`id`) del buzón
+  // cubra el reintento exacto tras un fallo ambiguo. Si se modifica algún campo, se genera un
+  // identificador nuevo: tras un envío con respuesta perdida pueden quedar en moderación tanto el
+  // borrador original como el modificado, pero nunca se descarta en silencio el cambio mientras la
+  // interfaz muestra «Hecho».
+  let borradorPrevio:
+    | { readonly huella: string; readonly id: string; readonly creada: number }
+    | undefined;
+  let preparando = false;
+  let vivo = true;
+
+  recursoFijo("buzon:proponer", () => () => {
+    vivo = false;
+  });
 
   const punto = createMemo(() => {
     const referencia = ubicacion.referencia();
@@ -107,22 +157,29 @@ export function Proponer(props: ProponerProps) {
 
   const revisar = () => {
     const propuesto = cambio();
-    if (propuesto === undefined) return;
+    if (propuesto === undefined || preparando) return;
     const escrita = nota().trim();
-    void datos
-      .runPromiseExit(
-        nuevaAportacion({
-          tipo: "correccion-propuesta",
-          esquema: ESQUEMA_CORRECCION_PROPUESTA,
-          origen: props.emplazamiento === undefined ? "mapa" : "ficha",
-          emplazamiento: props.emplazamiento?.clave ?? null,
-          cambio: propuesto,
-          nota: escrita === "" ? null : escrita,
-        }),
-      )
-      .then((salida) => {
-        if (Exit.isSuccess(salida)) setBorrador(salida.value);
-      });
+    const contenido: ContenidoPropuesta = {
+      tipo: "correccion-propuesta",
+      esquema: ESQUEMA_CORRECCION_PROPUESTA,
+      origen: props.emplazamiento === undefined ? "mapa" : "ficha",
+      emplazamiento: props.emplazamiento?.clave ?? null,
+      cambio: propuesto,
+      nota: escrita === "" ? null : escrita,
+    };
+    const huella = huellaContenido(contenido);
+    if (borradorPrevio !== undefined && borradorPrevio.huella === huella) {
+      setBorrador({ ...contenido, id: borradorPrevio.id, creada: borradorPrevio.creada });
+      return;
+    }
+    preparando = true;
+    void datos.runPromiseExit(nuevaAportacion(contenido)).then((salida) => {
+      preparando = false;
+      if (vivo && Exit.isSuccess(salida)) {
+        borradorPrevio = { huella, id: salida.value.id, creada: salida.value.creada };
+        setBorrador(salida.value);
+      }
+    });
   };
 
   const sinPunto = (
@@ -219,7 +276,10 @@ export function Proponer(props: ProponerProps) {
           aportacion={propuesta()}
           textoSalir="Volver"
           alSalir={() => setBorrador(undefined)}
-          alTerminar={() => props.alSalir()}
+          alTerminar={() => {
+            borradorPrevio = undefined;
+            props.alSalir();
+          }}
         />
       )}
     </Show>
