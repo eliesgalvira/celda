@@ -86,6 +86,13 @@ export const PaginaDeCola = Schema.Struct({
 });
 export type PaginaDeCola = typeof PaginaDeCola.Type;
 
+/** Una página de pendientes: sigue con `cursor` mientras no sea nulo. */
+export const PaginaDePendientes = Schema.Struct({
+  aportaciones: Schema.Array(AportacionEnCola),
+  cursor: Schema.NullOr(Schema.String),
+});
+export type PaginaDePendientes = typeof PaginaDePendientes.Type;
+
 /** Lo más largo que puede ser una página de la cola del buzón. */
 export const PAGINA_MAXIMA = 200;
 

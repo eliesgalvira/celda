@@ -50,23 +50,24 @@ const convexQueContesta = (respuestas: ReadonlyArray<readonly [number, string]>)
   });
 
 const PAGINA_VACIA = '{"status":"success","value":{"aportaciones":[],"ultima":null}}';
+const PENDIENTES_VACIA = '{"status":"success","value":{"aportaciones":[],"cursor":null}}';
 
 describe("el buzón con la clave de administración", () => {
   it.effect(
     "llama a la función interna por la API HTTP de Convex, con la clave en la cabecera",
     () =>
       Effect.gen(function* () {
-        const convex = yield* convexQueContesta([[200, PAGINA_VACIA]]);
+        const convex = yield* convexQueContesta([[200, PENDIENTES_VACIA]]);
         const pagina = yield* Effect.flatMap(BuzonAdministrado, (b) => b.pendientes(null, 50)).pipe(
           Effect.provide(convex.buzon),
         );
-        assert.deepStrictEqual(pagina, { aportaciones: [], ultima: null });
+        assert.deepStrictEqual(pagina, { aportaciones: [], cursor: null });
         assert.deepStrictEqual(yield* convex.peticiones, [
           {
             url: `${URL_DE_PRUEBA}/api/query`,
             autorizacion: `Convex ${CLAVE}`,
             cuerpo:
-              '{"path":"moderacion:pendientes","format":"convex_encoded_json","args":[{"despuesDe":null,"limite":50}]}',
+              '{"path":"moderacion:pendientes","format":"convex_encoded_json","args":[{"cursor":null,"limite":50}]}',
           },
         ]);
       }),

@@ -90,17 +90,18 @@ const pendientes = FunctionImpl.make(
   databaseSchema,
   moderacion,
   "pendientes",
-  ({ despuesDe, limite }) =>
+  ({ cursor, limite }) =>
     Effect.gen(function* () {
       const reader = yield* DatabaseReader;
-      const filas = yield* reader
+      const resultado = yield* reader
         .table("aportaciones")
-        .index("por_estado", (q) => {
-          const pendiente = q.eq("estado", "pendiente");
-          return despuesDe === null ? pendiente : pendiente.gt("recibidaEl", despuesDe);
-        })
-        .take(limite);
-      return yield* pagina(filas, limite, (fila) => fila.recibidaEl);
+        .index("por_estado", (q) => q.eq("estado", "pendiente"))
+        .paginate({ cursor, numItems: limite });
+      const aportaciones = yield* Effect.forEach(resultado.page, enCola);
+      return {
+        aportaciones,
+        cursor: resultado.isDone ? null : resultado.continueCursor,
+      };
     }).pipe(Effect.orDie),
 );
 
