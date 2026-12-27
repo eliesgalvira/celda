@@ -174,7 +174,7 @@ Veredictos: **seguro**, no podía reabrirse solo ni por cambios ajenos; **arregl
 | `App.tsx` | `document.title` | la ruta | seguro |
 | `ficha/PanelFicha.tsx` | vuelve al resumen | la clave (`defer`) | seguro |
 | `ficha/PanelFicha.tsx`, memo `ficha` | lee el lote (red) con `leerEnSolid` | la clave y la provincia del enlace, dos textos | seguro |
-| `ficha/Exposicion.tsx`, memo `baremo` | lee el baremo de exposición de la provincia (red) con `leerEnSolid` | la provincia, un texto; el componente se monta una vez por provincia | seguro |
+| `ficha/Exposicion.tsx`, memo `baremo` | lee el baremo de exposición de la provincia (red) con `leerEnSolid` | la provincia, un texto; el componente se monta una vez por ficha | seguro |
 | `ejercicio/PanelEjercicio.tsx` | olvida las bandas leídas | la zona (`defer`) | seguro |
 | `ejercicio/PanelEjercicio.tsx` | manda la zona al mapa | la zona resuelta y el dibujo, calculado en la primera función | seguro |
 | `mapa/PantallaMapa.tsx` | lleva el mapa a la primera lectura (`easeTo`) | todo el estado de la ubicación; solo actúa al pasar de «pidiendo» a GPS | seguro |

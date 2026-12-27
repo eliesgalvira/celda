@@ -540,6 +540,7 @@ const mapaDePrueba = (pintado: Partial<Record<string, ReadonlyArray<RasgoDelMapa
   const prohibida = (nombre: string) => () => {
     prohibidas.push(nombre);
   };
+  let volando = false;
   const mapa: MapaParaFoto & MapaQueNoSeToca = {
     getGlobalState: () => estado,
     setGlobalStateProperty: (nombre, valor) => {
@@ -556,12 +557,15 @@ const mapaDePrueba = (pintado: Partial<Record<string, ReadonlyArray<RasgoDelMapa
     removeLayer: prohibida("removeLayer"),
     addSource: prohibida("addSource"),
     removeSource: prohibida("removeSource"),
-    // Como MapLibre: parar el movimiento en curso da su `moveend` en el acto.
+    // Como MapLibre: solo da un `moveend` si había un vuelo que parar.
     stop: () => {
+      if (!volando) return;
+      volando = false;
       for (const escuchador of escuchadores.get("moveend") ?? []) escuchador({});
     },
     flyTo: (opciones) => {
       mapa.stop();
+      volando = true;
       vuelos.push({ ...opciones });
     },
     on: (evento, escuchador) => {
@@ -760,6 +764,12 @@ describe("lienzo de la foto en un mapa de MapLibre", () => {
     await m.emitirEnOtraTarea("moveend");
     reloj.avanzar(PLAZO_DEL_EDIFICIO_MS);
     assert.lengthOf(encontrados, 2);
+
+    // El final de un vuelo a medias no adelanta el plazo del siguiente, que aún vuela.
+    lienzo.verEdificio(SITIO, [216, 0], () => {})();
+    const dejarElSegundo = lienzo.verEdificio(SITIO, [216, 0], () => {});
+    assert.strictEqual(reloj.pendientes(), 0);
+    dejarElSegundo();
     assert.strictEqual(m.escuchadores(), 0);
   });
 
