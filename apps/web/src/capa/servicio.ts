@@ -55,6 +55,11 @@ export class CapaNoDescargada extends Schema.TaggedError<CapaNoDescargada>()("Ca
   motivo: Schema.String,
 }) {}
 
+/** El origen ya no tiene un fichero de la versión del mapa. */
+class FicheroRetirado extends Schema.TaggedError<FicheroRetirado>()("FicheroRetirado", {
+  url: Schema.String,
+}) {}
+
 export type FalloCapa =
   | SinCapaPublicada
   | OrigenNoResponde
@@ -220,35 +225,52 @@ export const capaDelOrigen = Layer.effect(
       ),
     ).pipe(Effect.withSpan("CapaEmplazamientos.resumen"));
 
-    /** El texto de la capa de una provincia, de la versión del mapa o, si ya no está, de la vigente. */
-    const textoDe = (codigo: string) =>
+    /** El texto de un fichero, o `FicheroRetirado` si el origen no lo tiene. */
+    const descargar = (fichero: string) =>
+      Effect.flatMap(
+        descargarFichero(http, origen, fichero),
+        Option.match({
+          onSome: Effect.succeed,
+          onNone: () => Effect.fail(new FicheroRetirado({ url: `${origen}/${fichero}` })),
+        }),
+      );
+
+    /**
+     * Lee con el resumen del mapa y, si el origen ya ha retirado el fichero, con el de la versión
+     * vigente: la pestaña puede llevar abierta desde antes de varias publicaciones.
+     */
+    const deLoPublicado = <A>(
+      leer: (publicado: ResumenLeido) => Effect.Effect<A, FalloCapa | FicheroRetirado>,
+    ) =>
       Effect.gen(function* () {
         const delMapa = yield* resumen;
-        const fichero = delMapa.provincias.find((p) => p.codigo === codigo)?.fichero;
-        if (fichero === undefined) {
-          return yield* new CapaIlegible({ motivo: `la provincia ${codigo} no tiene capa` });
-        }
-        const texto = yield* descargarFichero(http, origen, fichero);
-        if (Option.isSome(texto)) {
-          return { resumen: delMapa, texto: texto.value };
-        }
-        const vigente = yield* leerVigente(http, origen);
-        const url = `${origen}/${fichero}`;
-        if (vigente.version === delMapa.version) {
-          return yield* new CapaNoDescargada({ url, motivo: "el origen no la tiene" });
-        }
-        const nuevo = yield* descargarResumen(http, origen, vigente);
-        const suyo = nuevo.provincias.find((p) => p.codigo === codigo)?.fichero;
-        const deLaVigente =
-          suyo === undefined ? Option.none<string>() : yield* descargarFichero(http, origen, suyo);
-        if (Option.isNone(deLaVigente)) {
-          return yield* new CapaNoDescargada({
-            url,
-            motivo: "ni esa versión ni la vigente la tienen",
-          });
-        }
-        return { resumen: nuevo, texto: deLaVigente.value };
+        return yield* leer(delMapa).pipe(
+          Effect.catchTag("FicheroRetirado", ({ url }) =>
+            Effect.gen(function* () {
+              const vigente = yield* leerVigente(http, origen);
+              if (vigente.version === delMapa.version) {
+                return yield* new CapaNoDescargada({ url, motivo: "el origen no lo tiene" });
+              }
+              return yield* leer(yield* descargarResumen(http, origen, vigente));
+            }),
+          ),
+          Effect.catchTag("FicheroRetirado", ({ url }) =>
+            Effect.fail(new CapaNoDescargada({ url, motivo: "tampoco lo tiene la vigente" })),
+          ),
+        );
       });
+
+    /** El texto de la capa de una provincia, con el resumen que la lista. */
+    const textoDe = (codigo: string) =>
+      deLoPublicado((publicado) =>
+        Effect.gen(function* () {
+          const fichero = publicado.provincias.find((p) => p.codigo === codigo)?.fichero;
+          if (fichero === undefined) {
+            return yield* new CapaIlegible({ motivo: `la provincia ${codigo} no tiene capa` });
+          }
+          return { resumen: publicado, texto: yield* descargar(fichero) };
+        }),
+      );
 
     const cargas = new Map<string, Effect.Effect<ProvinciaCargada, FalloCapa>>();
     /** El resumen que listó cada provincia leída: con él se agrupa con cualquier filtro. */
@@ -282,34 +304,31 @@ export const capaDelOrigen = Layer.effect(
     };
 
     /** Cada parte del índice leída, por su fichero: una sola petición por parte y visita. */
-    const partes = new Map<string, Effect.Effect<ParteLeida, FalloCapa>>();
+    const partes = new Map<string, Effect.Effect<ParteLeida, FalloCapa | FicheroRetirado>>();
     const parte = (fichero: string) => {
       let carga = partes.get(fichero);
       if (carga === undefined) {
         carga = guardado(
           Semaphore.makeUnsafe(1),
-          Effect.gen(function* () {
-            const texto = yield* descargarFichero(http, origen, fichero);
-            if (Option.isNone(texto)) {
-              return yield* new CapaNoDescargada({
-                url: `${origen}/${fichero}`,
-                motivo: "el origen no la tiene",
-              });
-            }
-            return yield* Effect.fromResult(leerParteDelIndice(texto.value));
-          }),
+          Effect.flatMap(descargar(fichero), (texto) =>
+            Effect.fromResult(leerParteDelIndice(texto)),
+          ),
         );
         partes.set(fichero, carga);
       }
       return carga;
     };
 
-    const situarClave = Effect.fn("CapaEmplazamientos.situarClave")(function* (clave: string) {
-      const { claves } = yield* resumen;
-      const fichero = claves[parteDeClave(clave, claves.length)];
-      if (fichero === undefined) return Option.none<ClaveSituada>();
-      return Option.fromNullishOr(situarEnLaParte(yield* parte(fichero), clave));
-    });
+    const situarClave = Effect.fn("CapaEmplazamientos.situarClave")((clave: string) =>
+      deLoPublicado(({ claves }) => {
+        const fichero = claves[parteDeClave(clave, claves.length)];
+        return fichero === undefined
+          ? Effect.succeed(Option.none<ClaveSituada>())
+          : Effect.map(parte(fichero), (leida) =>
+              Option.fromNullishOr(situarEnLaParte(leida, clave)),
+            );
+      }),
+    );
 
     /** Las agrupaciones con filtro de cada provincia, de la más vieja a la más reciente. */
     const agrupadas = new Map<string, Map<string, AgrupacionConFiltro>>();
@@ -375,15 +394,8 @@ export const capaDelOrigen = Layer.effect(
     const puntos = guardado(
       yield* Semaphore.make(1),
       Effect.gen(function* () {
-        const { puntos: fichero } = yield* resumen;
-        const texto = yield* descargarFichero(http, origen, fichero);
-        if (Option.isNone(texto)) {
-          return yield* new CapaNoDescargada({
-            url: `${origen}/${fichero}`,
-            motivo: "el origen no los tiene",
-          });
-        }
-        const leidos = yield* indexador.leerPuntos(texto.value);
+        const texto = yield* deLoPublicado(({ puntos: fichero }) => descargar(fichero));
+        const leidos = yield* indexador.leerPuntos(texto);
         yield* dejarPintar;
         return leidos;
       }),

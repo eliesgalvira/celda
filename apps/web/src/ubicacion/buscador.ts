@@ -265,7 +265,8 @@ export const buscadorNominatim: Layer.Layer<BuscadorDeDirecciones, never, HttpCl
         const antes = yield* Ref.get(ultima);
         const ahora = yield* Clock.currentTimeMillis;
         if (antes !== undefined) {
-          const falta = antes + Duration.toMillis(INTERVALO) - ahora;
+          // Si el reloj ha ido hacia atrás, `antes` queda en el futuro: se espera un segundo, no más.
+          const falta = Duration.toMillis(INTERVALO) - Math.max(0, ahora - antes);
           if (falta > 0) yield* Effect.sleep(Duration.millis(falta));
         }
         yield* Ref.set(ultima, yield* Clock.currentTimeMillis);

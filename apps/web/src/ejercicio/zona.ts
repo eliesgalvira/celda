@@ -10,6 +10,13 @@ import { PoblacionDeBarrios } from "@celda/dominio/poblacion";
 import { IndiceDeZonas, ProvinciasDeZonas } from "@celda/dominio/zonaDelEjercicio";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
+import * as HttpClient from "effect/unstable/http/HttpClient";
+import * as HttpClientResponse from "effect/unstable/http/HttpClientResponse";
+
+import urlDePoblacion from "./poblacion.json?url&no-inline";
+import urlDelIndice from "./zonas/indice.json?url&no-inline";
+import urlDeProvincias from "./zonas/provincias.json?url&no-inline";
 
 type Vertice = [number, number];
 
@@ -96,42 +103,54 @@ export class ZonasNoCargadas extends Schema.TaggedError<ZonasNoCargadas>()("Zona
   motivo: Schema.String,
 }) {}
 
-const noHaLlegado = () => new ZonasNoCargadas({ motivo: "no ha llegado" });
+/**
+ * Lee un fichero del mismo origen que la web. Con `fetch` y no con `import()`: Chromium recuerda
+ * un `import()` que ha fallado y no lo vuelve a pedir en toda la visita, así que reintentar no
+ * servía de nada.
+ */
+const leerFichero = (url: string) =>
+  HttpClient.get(new URL(url, globalThis.location.href)).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((respuesta) => respuesta.json),
+    Effect.mapError((error) => new ZonasNoCargadas({ motivo: error.message })),
+    // Los pide también la cabecera del mapa, fuera del runtime de la pantalla.
+    // @effect-diagnostics-next-line strictEffectProvide:off
+    Effect.provide(FetchHttpClient.layer),
+  );
 
 const noEsElEsperado = (error: ZonasNoCargadas | Schema.SchemaError) =>
   error._tag === "ZonasNoCargadas"
     ? error
     : new ZonasNoCargadas({ motivo: "el fichero no es el que se esperaba" });
 
-// Cada fichero va en un trozo aparte de la web que se descarga la primera vez que se pide. El
-// padrón de los barrios y el índice solo los pide el ejercicio: quien no usa el modo estudiante no
-// los descarga nunca. Las provincias y sus contornos los pide también la cabecera del mapa, desde
-// el nivel de provincias, para decir dónde está el centro.
+// Cada fichero va aparte del código y se descarga la primera vez que se pide. El padrón de los
+// barrios y el índice solo los pide el ejercicio: quien no usa el modo estudiante no los descarga
+// nunca. Las provincias y sus contornos los pide también la cabecera del mapa, desde el nivel de
+// provincias, para decir dónde está el centro.
 
 /** Los habitantes, el área y el límite de cada barrio de Barcelona, del padrón de Open Data BCN. */
-export const cargarPoblacion: Effect.Effect<PoblacionDeBarrios, ZonasNoCargadas> =
-  Effect.tryPromise({ try: () => import("./poblacion.json"), catch: noHaLlegado }).pipe(
-    Effect.flatMap((modulo) => decodificarPoblacion(modulo.default)),
-    Effect.mapError(noEsElEsperado),
-  );
+export const cargarPoblacion: Effect.Effect<PoblacionDeBarrios, ZonasNoCargadas> = leerFichero(
+  urlDePoblacion,
+).pipe(Effect.flatMap(decodificarPoblacion), Effect.mapError(noEsElEsperado));
 
 /** El índice de municipios y provincias para buscar una zona (`pnpm run zonas`). */
-export const cargarIndiceDeZonas: Effect.Effect<IndiceDeZonas, ZonasNoCargadas> = Effect.tryPromise(
-  { try: () => import("./zonas/indice.json"), catch: noHaLlegado },
-).pipe(
-  Effect.flatMap((modulo) => decodificarIndice(modulo.default)),
-  Effect.mapError(noEsElEsperado),
-);
+export const cargarIndiceDeZonas: Effect.Effect<IndiceDeZonas, ZonasNoCargadas> = leerFichero(
+  urlDelIndice,
+).pipe(Effect.flatMap(decodificarIndice), Effect.mapError(noEsElEsperado));
 
 /** Las provincias con la caja de sus límites (`pnpm run zonas`), unos 2 KB con gzip. */
 export const cargarProvinciasDeZonas: Effect.Effect<ProvinciasDeZonas, ZonasNoCargadas> =
-  Effect.tryPromise({ try: () => import("./zonas/provincias.json"), catch: noHaLlegado }).pipe(
-    Effect.flatMap((modulo) => decodificarProvincias(modulo.default)),
+  leerFichero(urlDeProvincias).pipe(
+    Effect.flatMap(decodificarProvincias),
     Effect.mapError(noEsElEsperado),
   );
 
-/** Los contornos de cada provincia, uno por trozo: solo se descarga el de la que se pide. */
-const CONTORNOS = import.meta.glob("./zonas/[0-9][0-9].json", { import: "default" });
+/** La dirección de los contornos de cada provincia: solo se descargan los de la que se pide. */
+const CONTORNOS = import.meta.glob<string>("./zonas/[0-9][0-9].json", {
+  query: "?url&no-inline",
+  import: "default",
+  eager: true,
+});
 
 /**
  * El contorno de los municipios de una provincia, a 200 m, listo para dibujar un municipio y
@@ -140,10 +159,10 @@ const CONTORNOS = import.meta.glob("./zonas/[0-9][0-9].json", { import: "default
 export const cargarContornos = (
   provincia: string,
 ): Effect.Effect<IndiceDeMunicipios, ZonasNoCargadas> => {
-  const importar = CONTORNOS[`./zonas/${provincia}.json`];
-  return importar === undefined
+  const url = CONTORNOS[`./zonas/${provincia}.json`];
+  return url === undefined
     ? Effect.fail(new ZonasNoCargadas({ motivo: `no hay contornos de ${provincia}` }))
-    : Effect.tryPromise({ try: importar, catch: noHaLlegado }).pipe(
+    : leerFichero(url).pipe(
         Effect.flatMap(decodificarContorno),
         Effect.mapError(noEsElEsperado),
         Effect.map(indexarMunicipios),

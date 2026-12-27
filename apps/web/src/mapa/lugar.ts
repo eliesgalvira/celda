@@ -108,6 +108,12 @@ export type SitioDeLaVista =
 
 const ESPANA_ENTERA: SitioDeLaVista = { tipo: "espana", nombre: ESPANA.nombre };
 
+/** El código y no el nombre: hay municipios con el mismo nombre en provincias distintas. */
+const mismoSitio = (a: SitioDeLaVista, b: SitioDeLaVista): boolean =>
+  a.tipo === "espana" || b.tipo === "espana"
+    ? a.tipo === b.tipo
+    : a.tipo === b.tipo && a.codigo === b.codigo;
+
 /**
  * El sitio que se mira, o `undefined` mientras no se sepa:
  *
@@ -242,7 +248,7 @@ export const crearLugares = (entrada: {
   );
 
   const [sitio, setSitio] = createSignal<SitioDeLaVista>(ESPANA_ENTERA, {
-    equals: (a, b) => a.tipo === b.tipo && a.nombre === b.nombre,
+    equals: mismoSitio,
   });
   createEffect(
     () => sitioDeLaVista(entrada.vista(), zonas()),

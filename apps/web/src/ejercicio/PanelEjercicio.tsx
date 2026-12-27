@@ -153,7 +153,7 @@ export function PanelEjercicio(props: PanelEjercicioProps) {
   );
   const [consulta, setConsulta] = createSignal("");
   const [eligiendo, setEligiendo] = createSignal(false);
-  const [fueraDelMapa, setFueraDelMapa] = createSignal(false);
+  const [sinZona, setSinZona] = createSignal<"fuera" | "sin-contornos">();
   const [parametros, setParametros] = createSignal<ParametrosDelEjercicio>(PARAMETROS_POR_DEFECTO);
   const [elegida, setElegida] = createSignal<Compania>();
   const [bandas, setBandas] = createSignal<EstadoBandas>({ tipo: "sin-leer" });
@@ -161,6 +161,8 @@ export function PanelEjercicio(props: PanelEjercicioProps) {
   let lectura = 0;
   // Lo mismo para las descargas del índice y de los habitantes por barrio.
   let descargaDeZonas = 0;
+  // Y para los toques en el mapa: uno anterior, o cancelado, ya no dice la zona.
+  let toque = 0;
   /**
    * Los contornos ya pedidos y los ya leídos. No son señales: se consultan justo después de
    * escribir, y en Solid 2 una señal escrita no cambia hasta el siguiente `flush`.
@@ -220,6 +222,7 @@ export function PanelEjercicio(props: PanelEjercicioProps) {
     return () => {
       lectura += 1;
       descargaDeZonas += 1;
+      toque += 1;
       parar.abort();
       props.alEsperarPunto(undefined);
       props.alDibujar(SIN_ZONA, undefined);
@@ -491,47 +494,49 @@ export function PanelEjercicio(props: PanelEjercicioProps) {
   };
 
   const dejarDeElegir = () => {
+    toque += 1;
     setEligiendo(false);
-    setFueraDelMapa(false);
+    setSinZona(undefined);
     props.alEsperarPunto(undefined);
   };
-  /** Lo que pasa al tocar el mapa mientras se elige: la zona de ese punto, si hay alguna. */
-  const alTocar = (punto: Coordenada) => {
+  /**
+   * Lo que pasa al tocar el mapa mientras se elige: la zona de ese punto, si hay alguna. Cada toque
+   * pide una vez los contornos que falten, también los que fallaron en el anterior.
+   */
+  const alTocar = async (punto: Coordenada) => {
     const actual = indice();
     if (actual.tipo !== "lista") return;
     const actualPoblacion = poblacion();
-    const resolver = () => {
-      const encontrada = zonaDelPunto(
+    toque += 1;
+    const este = toque;
+    setSinZona(undefined);
+    const buscar = () =>
+      zonaDelPunto(
         punto,
         actual.datos,
         contornosLeidos,
         actualPoblacion.tipo === "lista" ? actualPoblacion.datos : undefined,
       );
-      if (encontrada.tipo === "faltan") {
-        // Si no han llegado, el punto se queda sin zona: se puede volver a tocar.
-        if (encontrada.provincias.every((c) => contornosLeidos.get(c)?.tipo === "fallo")) {
-          setFueraDelMapa(true);
-          return;
-        }
-        void cargarContornosDe(encontrada.provincias).then(resolver);
-        return;
-      }
-      if (encontrada.tipo === "ninguna") {
-        setFueraDelMapa(true);
-        return;
-      }
-      dejarDeElegir();
-      setAltura("media");
-      elegirZona(encontrada.zona.codigo);
-    };
-    resolver();
+    let encontrada = buscar();
+    if (encontrada.tipo === "faltan") {
+      await cargarContornosDe(encontrada.provincias);
+      if (este !== toque) return;
+      encontrada = buscar();
+    }
+    if (encontrada.tipo !== "zona") {
+      setSinZona(encontrada.tipo === "faltan" ? "sin-contornos" : "fuera");
+      return;
+    }
+    dejarDeElegir();
+    setAltura("media");
+    elegirZona(encontrada.zona.codigo);
   };
   const empezarAElegir = () => {
     setEligiendo(true);
-    setFueraDelMapa(false);
+    setSinZona(undefined);
     // En el móvil la hoja baja para que se vea el mapa.
     setAltura("resumen");
-    props.alEsperarPunto(alTocar);
+    props.alEsperarPunto((punto) => void alTocar(punto));
   };
 
   const opcionesDeBarrio = createMemo(() => {
@@ -553,6 +558,27 @@ export function PanelEjercicio(props: PanelEjercicioProps) {
       alCambiarAltura={setAltura}
       alCerrar={props.alCerrar}
     >
+      <Show when={eligiendo()}>
+        <Nota aLaVista titulo="Toca el mapa dentro de la zona">
+          <Switch
+            fallback={
+              <p>En Barcelona se elige el barrio, y después puedes pasar al municipio entero.</p>
+            }
+          >
+            <Match when={sinZona() === "fuera"}>
+              <p>Ahí no hay ningún municipio. Toca dentro de uno.</p>
+            </Match>
+            <Match when={sinZona() === "sin-contornos"}>
+              <p>No han llegado los límites de esa provincia. Vuelve a tocar para reintentarlo.</p>
+            </Match>
+          </Switch>
+          <Acciones>
+            <Boton variante="secundario" onClick={dejarDeElegir}>
+              Cancelar
+            </Boton>
+          </Acciones>
+        </Nota>
+      </Show>
       <CabeceraFicha
         antetitulo="Modo estudiante · Ejercicio"
         titulo="Estaciones base de una zona"
@@ -584,32 +610,15 @@ export function PanelEjercicio(props: PanelEjercicioProps) {
               alElegir={elegirZona}
               disabled={indice().tipo !== "lista"}
             />
-            <Show
-              when={eligiendo()}
-              fallback={
-                <Acciones>
-                  <Boton
-                    variante="secundario"
-                    disabled={indice().tipo !== "lista"}
-                    onClick={empezarAElegir}
-                  >
-                    Elegir en el mapa
-                  </Boton>
-                </Acciones>
-              }
-            >
-              <Nota titulo="Toca el mapa dentro de la zona">
-                <p>En Barcelona se elige el barrio, y después puedes pasar al municipio entero.</p>
-                <Show when={fueraDelMapa()}>
-                  <p>Ahí no hay ningún municipio. Toca dentro de uno.</p>
-                </Show>
-                <Acciones>
-                  <Boton variante="secundario" onClick={dejarDeElegir}>
-                    Cancelar
-                  </Boton>
-                </Acciones>
-              </Nota>
-            </Show>
+            <Acciones>
+              <Boton
+                variante="secundario"
+                disabled={indice().tipo !== "lista" || eligiendo()}
+                onClick={empezarAElegir}
+              >
+                Elegir en el mapa
+              </Boton>
+            </Acciones>
             <Show when={conBarrios(zona())}>
               <Selector
                 etiqueta="Barrio"

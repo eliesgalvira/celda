@@ -100,6 +100,22 @@ const sinPublicar = (estacion: EstacionDeFicha): boolean =>
   estacion.sinFichaEnRegistro === undefined &&
   estacion.origenes.some((o) => o.fuente === "registro-oficial");
 
+/** Si las bandas que se conocen de una estación base no son ninguna de las nominales, como 26 GHz. */
+const conOtrasBandas = (estacion: EstacionDeFicha): boolean =>
+  estacion.bandas.length > 0 && bandasDe(estacion).length === 0;
+
+/**
+ * Que las bandas de unas estaciones base no son ninguna de las nominales. En un emplazamiento
+ * compartido dice de qué compañías, si no son todas.
+ */
+const fraseConOtrasBandas = (
+  conOtras: ReadonlyArray<EstacionDeFicha>,
+  todas: number,
+): TextoMarcado =>
+  conOtras.length === todas
+    ? marcado`Sus ${BANDAS} no son de las habituales de 4G y 5G.`
+    : marcado`Las ${BANDAS} de ${nombres(conOtras)} no son de las habituales de 4G y 5G.`;
+
 /**
  * Que el registro no publica las bandas de unas estaciones base. En un emplazamiento compartido
  * dice de qué compañías, si no son todas.
@@ -141,21 +157,28 @@ export const fraseDeResumen = (estaciones: ReadonlyArray<EstacionDeFicha>): Text
     sinFichas.length === 0 ? "" : marcado` ${fraseSinFicha(sinFichas, estaciones.length)}`;
   const deSinBandas: TextoMarcado | string =
     sinBandas.length === 0 ? "" : marcado` ${fraseSinPublicar(sinBandas, estaciones.length)}`;
+  const conOtras = estaciones.filter(conOtrasBandas);
+  const deOtras: TextoMarcado | string =
+    conOtras.length === 0 ? "" : marcado` ${fraseConOtrasBandas(conOtras, estaciones.length)}`;
   if (bandas.length === 0) {
+    const explicadas = marcado`${deOtras}${deSinFicha}${deSinBandas}`;
     // Si el registro no tiene la ficha de ninguna o no publica sus bandas, no se da por pendiente.
-    return sinFichas.length + sinBandas.length === estaciones.length
-      ? marcado`${quien}${deSinFicha}${deSinBandas} Sin sus ${BANDAS} no se sabe si da ${CUATRO_G} o ${CINCO_G}.`
-      : marcado`${quien} Aún no se conocen sus ${BANDAS} ni si da ${CUATRO_G} o ${CINCO_G}.${deSinFicha}${deSinBandas}`;
+    if (sinFichas.length + sinBandas.length + conOtras.length < estaciones.length) {
+      return marcado`${quien} Aún no se conocen sus ${BANDAS} ni si da ${CUATRO_G} o ${CINCO_G}.${explicadas}`;
+    }
+    return conOtras.length === 0
+      ? marcado`${quien}${explicadas} Sin sus ${BANDAS} no se sabe si da ${CUATRO_G} o ${CINCO_G}.`
+      : marcado`${quien}${explicadas} No se sabe si da ${CUATRO_G} o ${CINCO_G}.`;
   }
 
   const completo = estaciones.every(conocidaDelTodo);
   const pendientes = estaciones.filter(
-    (e) => bandasDe(e).length === 0 && !sinFicha(e) && !sinPublicar(e),
+    (e) => bandasDe(e).length === 0 && !sinFicha(e) && !sinPublicar(e) && !conOtrasBandas(e),
   );
   const segun = completo ? marcado`Por sus ${BANDAS}` : marcado`Por las ${BANDAS} que se conocen`;
   const falta =
     pendientes.length === 0 ? "" : ` De ${nombres(pendientes)} aún no se conocen las bandas.`;
-  return marcado`${quien} ${segun}, probablemente da ${queGeneracion(estaciones)}. ${mayuscula(queAlcance(bandas, completo))}.${falta}${deSinFicha}${deSinBandas}`;
+  return marcado`${quien} ${segun}, probablemente da ${queGeneracion(estaciones)}. ${mayuscula(queAlcance(bandas, completo))}.${falta}${deOtras}${deSinFicha}${deSinBandas}`;
 };
 
 /** El título del eje de frecuencias, con la frecuencia y los MHz explicados. */
@@ -179,7 +202,9 @@ export const filasDelEje = (estaciones: ReadonlyArray<EstacionDeFicha>): Readonl
             ? SIN_FICHA_EN_REGISTRO
             : sinPublicar(estacion)
               ? "El registro no publica sus bandas"
-              : "Aún no se conocen sus bandas",
+              : conOtrasBandas(estacion)
+                ? "Sus bandas no son ninguna de estas"
+                : "Aún no se conocen sus bandas",
     };
   });
 

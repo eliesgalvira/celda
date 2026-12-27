@@ -96,8 +96,9 @@ export const provinciaDePunto = (puntos: PuntosLeidos, indice: number): string =
 
 /**
  * El emplazamiento de la capa de una provincia que es un punto: el más cercano a su posición. Los
- * puntos van redondeados al metro y dos emplazamientos nunca están a menos de 15 m (ADR 0012), así
- * que no hay duda.
+ * puntos van redondeados al metro y la fusión junta los que están a menos de 15 m (ADR 0012), así que
+ * casi nunca hay dos tan cerca. Si los hay, porque la posición media de uno se ha movido, se abre
+ * el más cercano a la posición redondeada.
  */
 export const emplazamientoDelPunto = (
   emplazamientos: ReadonlyArray<EmplazamientoLeido>,

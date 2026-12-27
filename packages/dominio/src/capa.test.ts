@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
+import type { Banda } from "./banda.ts";
 import {
   bandasDeCodigo,
   carpetaDeFichas,
@@ -15,6 +16,8 @@ import {
   versionDeCabecera,
   versionDeCapa,
 } from "./capa.ts";
+import type { EmplazamientoSinEstaciones, EstacionBase } from "./emplazamiento.ts";
+import { fichaDe } from "./ficha.ts";
 import { LICENCIAS } from "./licencias.ts";
 
 const NOCHE = Date.UTC(2026, 8, 26, 2, 15, 3, 456);
@@ -86,23 +89,39 @@ describe("capa de emplazamientos", () => {
     assert.deepStrictEqual(deCapa.bandas, [{ compania: "movistar", mhz: [800, 1800] }]);
   });
 
-  it("las bandas de otra compañía que lista la ficha de una estación base no van en la capa", () => {
-    const deCapa = emplazamientoDeCapa(
-      { clave: "vodafone-1", posicion: { longitud: 2.1, latitud: 41.4 }, estado: "verificado" },
-      [
-        {
-          compania: "vodafone",
-          bandas: [
-            { referencia: "a", compania: "vodafone", rangos: [], mhz: 800, anio: 2024 },
-            { referencia: "b", compania: "orange", rangos: [], mhz: 2600, anio: 2024 },
-          ],
-        },
-        {
-          compania: "yoigo",
-          bandas: [{ referencia: "c", compania: "orange", rangos: [], mhz: 1800, anio: 2024 }],
-        },
-      ],
+  it("las bandas de otra compañía que lista la ficha del registro no van en la capa ni en la ficha", () => {
+    const emplazamiento: EmplazamientoSinEstaciones = {
+      clave: "vodafone-1",
+      posicion: { longitud: 2.1, latitud: 41.4 },
+      direccion: "CL MAYOR, 1. MADRID, MADRID",
+      municipio: "MADRID",
+      estado: "verificado",
+      confianza: "media",
+      conflictos: [],
+      datosDel: 0,
+    };
+    const suya: Banda = { referencia: "a", compania: "vodafone", rangos: [], mhz: 800, anio: 2024 };
+    const estaciones: ReadonlyArray<EstacionBase> = [
+      {
+        compania: "vodafone",
+        codigos: ["1"],
+        bandas: [suya, { ...suya, referencia: "b", compania: "orange", mhz: 2600 }],
+        observaciones: [],
+      },
+      {
+        compania: "yoigo",
+        codigos: ["2"],
+        bandas: [{ ...suya, referencia: "c", compania: "orange", mhz: 1800 }],
+        observaciones: [],
+      },
+    ];
+    assert.deepStrictEqual(emplazamientoDeCapa(emplazamiento, estaciones).bandas, [
+      { compania: "vodafone", mhz: [800] },
+    ]);
+    const enFicha = estaciones.map((estacion) => ({ estacion, observaciones: [] }));
+    assert.deepStrictEqual(
+      fichaDe(emplazamiento, 0, enFicha).estaciones.map((e) => e.bandas),
+      [[suya], []],
     );
-    assert.deepStrictEqual(deCapa.bandas, [{ compania: "vodafone", mhz: [800] }]);
   });
 });

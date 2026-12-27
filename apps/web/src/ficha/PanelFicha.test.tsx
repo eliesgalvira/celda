@@ -441,6 +441,37 @@ describe("panel del emplazamiento", () => {
     assert.isNull(queryByRole("link", { name: "digimobil.es" }));
   });
 
+  it("con solo bandas de 26 GHz, no dice que aún no se conocen", async () => {
+    const banda = {
+      referencia: "B B -2300999",
+      compania: "orange",
+      rangos: [{ desdeMhz: 25_700, hastaMhz: 26_700 }],
+      mhz: null,
+      anio: 2023,
+    } as const;
+    const { findByRole, getByRole, getByText, origen } = abrir(PEDRALBES.clave);
+    await responder(origen, {
+      ...PEDRALBES,
+      estaciones: PEDRALBES.estaciones.map((e) => ({
+        ...e,
+        bandas: [banda],
+        bandasSinLeer: false,
+      })),
+    });
+    await findByRole("article", { name: TITULO_PEDRALBES });
+    assert.isNotNull(
+      getByText(
+        textoEntero(
+          "Aquí emite Orange. Sus bandas no son de las habituales de 4G y 5G. No se sabe si da 4G o 5G.",
+        ),
+      ),
+    );
+    assert.include(
+      getByRole("row", { name: /^Orange/u }).textContent,
+      "Sus bandas no son ninguna de estas",
+    );
+  });
+
   it("con una sola compañía, dice que el registro no tiene ficha para el emplazamiento", async () => {
     const sinFicha: Ficha = {
       ...PEDRALBES,

@@ -25,6 +25,7 @@ import {
   PISTA_ACERCATE_MS,
   PISTA_SIN_CONTORNO_MS,
   PLAZO_DE_LA_FOTO_MS,
+  PLAZO_DEL_EDIFICIO_MS,
 } from "./enMapa.ts";
 import type { Movimiento } from "../mapa/vistaInicial.ts";
 import { ZOOM_EDIFICIO } from "./foto.ts";
@@ -732,7 +733,8 @@ describe("lienzo de la foto en un mapa de MapLibre", () => {
         { properties: {}, geometry: { type: "Polygon", coordinates: cuadrado(10, 12) } },
       ],
     });
-    const lienzo = lienzoDeFoto(m.mapa, relojDePrueba().esperar);
+    const reloj = relojDePrueba();
+    const lienzo = lienzoDeFoto(m.mapa, reloj.esperar);
     const encontrados: Array<EdificioEncontrado | undefined> = [];
     lienzo.verEdificio(SITIO, [216, 0], (encontrado) => encontrados.push(encontrado));
     await m.emitirEnOtraTarea("moveend");
@@ -744,8 +746,16 @@ describe("lienzo de la foto en un mapa de MapLibre", () => {
     await m.emitirEnOtraTarea("moveend");
     dejar();
     assert.strictEqual(m.escuchadores(), 0);
+    assert.strictEqual(reloj.pendientes(), 0);
     await m.emitirEnOtraTarea("idle");
     assert.lengthOf(encontrados, 1);
+
+    // Con una tesela colgada no llega `idle`: se busca en lo que hay al vencer el plazo.
+    lienzo.verEdificio(SITIO, [216, 0], (encontrado) => encontrados.push(encontrado));
+    await m.emitirEnOtraTarea("moveend");
+    reloj.avanzar(PLAZO_DEL_EDIFICIO_MS);
+    assert.lengthOf(encontrados, 2);
+    assert.strictEqual(m.escuchadores(), 0);
   });
 
   it("un movimiento de la web es un vuelo hasta que se para; uno de la persona, no", () => {

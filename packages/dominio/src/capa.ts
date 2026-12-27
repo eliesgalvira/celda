@@ -8,7 +8,7 @@ import { Mhz } from "./banda.ts";
 import { type Barrio, FuenteDeBarrios } from "./barrio.ts";
 import { Compania } from "./compania.ts";
 import { Licencias } from "./licencias.ts";
-import { type Emplazamiento, Estado, type EstacionBase } from "./emplazamiento.ts";
+import { bandasPropias, type Emplazamiento, Estado, type EstacionBase } from "./emplazamiento.ts";
 
 /** Las bandas en que emite la estación base de una compañía, de menor a mayor frecuencia. */
 export const BandasDeCapa = Schema.Struct({
@@ -38,19 +38,16 @@ export type EmplazamientoDeCapa = typeof EmplazamientoDeCapa.Type;
 
 /**
  * Las bandas de cada estación base que el registro ya ha dado, sin repetir. Una estación base de
- * la que no se conoce ninguna no aparece: en la capa, eso es «sin leer», no «sin bandas». Solo
- * cuentan las bandas de su propia compañía: la ficha del registro de un emplazamiento compartido
- * puede listar también las de otra, y no son de esta estación base.
+ * la que no se conoce ninguna no aparece: en la capa, eso es «sin leer», no «sin bandas».
  */
 const bandasConocidas = (
   estaciones: ReadonlyArray<Pick<EstacionBase, "compania" | "bandas">>,
 ): Array<BandasDeCapa> =>
-  estaciones.flatMap(({ compania, bandas }) => {
-    const suyas = bandas.filter((b) => b.compania === compania);
-    const mhz = [...new Set(suyas.flatMap((b) => (b.mhz === null ? [] : [b.mhz])))].toSorted(
-      (a, b) => a - b,
-    );
-    return mhz.length === 0 ? [] : [{ compania, mhz }];
+  estaciones.flatMap((estacion) => {
+    const mhz = [
+      ...new Set(bandasPropias(estacion).flatMap((b) => (b.mhz === null ? [] : [b.mhz]))),
+    ].toSorted((a, b) => a - b);
+    return mhz.length === 0 ? [] : [{ compania: estacion.compania, mhz }];
   });
 
 /** Lo que la capa guarda de un emplazamiento con sus estaciones base: compañías y bandas. */
