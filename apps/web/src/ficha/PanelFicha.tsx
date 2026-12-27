@@ -28,16 +28,7 @@ import { TextoConTerminos } from "@celda/ui/termino/Termino.tsx";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import {
-  createEffect,
-  createMemo,
-  createSignal,
-  Errored,
-  For,
-  Loading,
-  Show,
-  useContext,
-} from "solid-js";
+import { createMemo, createSignal, Errored, For, Loading, Show, useContext } from "solid-js";
 
 import { DialogoCorroborar } from "../buzon/DialogoCorroborar.tsx";
 import { DialogoProponer } from "../buzon/DialogoProponer.tsx";
@@ -97,21 +88,13 @@ export interface PanelFichaProps {
 }
 
 /**
- * El panel del emplazamiento seleccionado, con su ficha publicada. Cambiar de emplazamiento es un
- * límite duro (historia 20): la ficha anterior desaparece en el acto y su lectura se cancela, y
- * una respuesta suya que llegue tarde ya no se enseña.
+ * El panel de un emplazamiento, con su ficha publicada. Cambiar de emplazamiento es un límite duro
+ * (historia 20): la pantalla monta otro panel, así que la ficha anterior desaparece en el acto, su
+ * lectura se cancela y una respuesta suya que llegue tarde ya no se enseña.
  */
 export function PanelFicha(props: PanelFichaProps) {
   const datos = usarDatos();
   const [altura, setAltura] = createSignal<AlturaHoja>("resumen");
-  // Cada emplazamiento nuevo se abre en el resumen.
-  createEffect(
-    () => props.clave,
-    () => {
-      setAltura("resumen");
-    },
-    { defer: true },
-  );
 
   const ficha = createMemo(() => {
     const pedida = { clave: props.clave, provincia: props.provincia };
@@ -146,7 +129,7 @@ export function PanelFicha(props: PanelFichaProps) {
           </AvisoFicha>
         )}
       >
-        <Loading on={props.clave} fallback={<EsqueletoFicha />}>
+        <Loading fallback={<EsqueletoFicha />}>
           <Show
             when={Option.getOrUndefined(ficha())}
             fallback={<FichaInexistente alCerrar={() => props.alCerrar()} />}
@@ -194,10 +177,7 @@ function FichaInexistente(props: { readonly alCerrar: () => void }) {
  */
 function ContenidoFicha(props: {
   readonly ficha: Ficha;
-  /**
-   * El emplazamiento seleccionado ahora. Mientras llega su ficha, la anterior sigue montada
-   * aunque no se vea.
-   */
+  /** La clave con que se ha seleccionado. */
   readonly clave: string;
   readonly fechaCapa: number | undefined;
   readonly redUsada: ReadonlyArray<RedUsada>;

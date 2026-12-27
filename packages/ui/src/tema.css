@@ -399,6 +399,8 @@
   --font-rotulo: var(--fuente-rotulo);
 
   --drop-shadow-panel: 0 10px 30px var(--sombra);
+  /* La misma sombra sin filtro, para lo que no va recortado: `drop-shadow` difumina el doble. */
+  --shadow-panel: 0 10px 60px var(--sombra);
   --drop-shadow-marcador: 0 1px 3px var(--sombra);
 }
 

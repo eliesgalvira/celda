@@ -228,3 +228,7 @@ jobs:
       # Los puntos del paso a los logos siguen en su sitio aunque el zoom cambie a mitad (#74).
       - name: Puntos del paso en su sitio
         run: nix develop .#resistencia --command pnpm run deriva
+
+      # La ficha se mueve y se cierra con el dedo, y la ✕ recibe siempre su toque.
+      - name: Hoja de la ficha
+        run: nix develop .#resistencia --command pnpm run hoja

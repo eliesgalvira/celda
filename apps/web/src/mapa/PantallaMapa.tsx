@@ -490,12 +490,12 @@ export function PantallaMapa() {
 
   /** Quien espera el siguiente punto que se toque en el mapa: el ejercicio al elegir su zona. */
   let esperandoPunto: ((punto: Coordenada) => void) | undefined;
-  /** Lo que hace un toque en el mapa que no es de nadie más: tocar los puntos (más abajo). */
+  /** Lo que hace un toque en el mapa que no es de nadie más: los puntos o cerrar la ficha (más abajo). */
   let alTocarElMapa: ((pixel: { readonly x: number; readonly y: number }) => void) | undefined;
 
   // En escritorio, mientras se elige un punto, un clic en el mapa lo marca (historia 26). Si el
   // ejercicio espera un punto para elegir su zona, el clic es suyo, también en el móvil. Si no,
-  // es de los puntos.
+  // es de los puntos, y si no toca ninguno, cierra la ficha abierta.
   recurso(
     "mapa:clic",
     () => mapaListo(),
@@ -503,6 +503,7 @@ export function PantallaMapa() {
       const alClic = (evento: {
         readonly lngLat: { readonly lng: number; readonly lat: number };
         readonly point: { readonly x: number; readonly y: number };
+        readonly originalEvent: MouseEvent;
       }) => {
         if (esperandoPunto !== undefined) {
           esperandoPunto({ longitud: evento.lngLat.lng, latitud: evento.lngLat.lat });
@@ -517,7 +518,8 @@ export function PantallaMapa() {
           }
           return;
         }
-        alTocarElMapa?.(evento.point);
+        // Los marcadores van dentro del mapa: su clic también llega aquí, pero es suyo.
+        if (evento.originalEvent.target === actual.getCanvas()) alTocarElMapa?.(evento.point);
       };
       actual.on("click", alClic);
       return () => {
@@ -850,18 +852,23 @@ export function PantallaMapa() {
     elegido: () => pendiente()?.posicion ?? posicionSeleccionada(),
   });
 
-  // Un toque en el mapa, con la vista de puntos y los puntos a la vista: acerca o abre una ficha.
+  const cerrarFicha = () => navegar(ruta.mapa);
+
+  // Un toque en el mapa, con la vista de puntos y los puntos a la vista, acerca o abre una ficha.
+  // Uno que no toca nada cierra la ficha abierta.
   alTocarElMapa = (pixel) => {
-    if (mapa === undefined || vistaDibujada() !== "puntos" || conMarcadores()) return;
-    const actuales = puntosListos();
-    if (actuales === undefined) return;
-    const zoom = mapa.getZoom();
-    const decision = queHacerAlTocar(zoom, lienzoDePuntos(mapa).tocados(pixel));
+    if (mapa === undefined) return;
+    const conPuntos =
+      vistaDibujada() === "puntos" && !conMarcadores() && puntosListos() !== undefined;
+    const tocados = conPuntos ? lienzoDePuntos(mapa).tocados(pixel) : [];
+    const decision = queHacerAlTocar(mapa.getZoom(), tocados);
     if (decision.tipo === "acercar") {
       vistaInicial.yaColocado();
       mapa.easeTo({ center: mapa.unproject([pixel.x, pixel.y]), zoom: decision.zoom });
     } else if (decision.tipo === "abrir") {
       abrirPunto(decision.indice);
+    } else if (seleccionada() !== null) {
+      cerrarFicha();
     }
   };
 
@@ -1223,15 +1230,17 @@ export function PantallaMapa() {
             panelAncho={seleccionada() === null && ejercicio() !== null}
             panel={
               <Switch>
-                <Match when={seleccionada()}>
+                {/* Con clave: cada emplazamiento abre su panel, en el resumen, por el principio y
+                  con el foco de vuelta en su marcador. */}
+                <Match when={seleccionada()} keyed>
                   {(clave) => (
                     <PanelFicha
-                      clave={clave()}
+                      clave={clave}
                       provincia={provinciaSeleccionada()}
                       fechaCapa={fechaDeLaSeleccionada()}
                       redUsada={redUsadaDeLaSeleccionada()}
                       barrio={barrioDeLaSeleccionada()}
-                      alCerrar={() => navegar(ruta.mapa)}
+                      alCerrar={cerrarFicha}
                       alAbrirSiAlgoVaMal={() =>
                         navegar(conDialogo(ubicacion(), "si-algo-va-mal", true))
                       }

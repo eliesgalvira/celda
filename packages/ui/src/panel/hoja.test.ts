@@ -2,10 +2,12 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   alturaConTecla,
-  alturaTrasArrastre,
   alturaTrasToque,
   altoDuranteArrastre,
+  duenoDelGesto,
+  paradaTrasArrastre,
   pixelesDeAltura,
+  velocidadAlSoltar,
 } from "./hoja.ts";
 
 /** Un móvil de 390 × 844 px. */
@@ -39,9 +41,11 @@ describe("alturas de la hoja inferior", () => {
     assert.strictEqual(alturaTrasToque("completa"), "resumen");
   });
 
-  it("al soltar despacio se queda en la altura más cercana", () => {
+  it("al soltar despacio se queda en la parada más cercana, y cerca del borde de abajo se cierra", () => {
     const soltar = (pixeles: number) =>
-      alturaTrasArrastre({ pixeles, velocidad: 0, altoVentana: ALTO });
+      paradaTrasArrastre({ pixeles, velocidad: 0, altoVentana: ALTO });
+    assert.strictEqual(soltar(60), "cerrada");
+    assert.strictEqual(soltar(130), "resumen");
     assert.strictEqual(soltar(200), "resumen");
     assert.strictEqual(soltar(pixelesDeAltura("media", ALTO) - 30), "media");
     assert.strictEqual(soltar(pixelesDeAltura("media", ALTO) + 60), "media");
@@ -52,31 +56,60 @@ describe("alturas de la hoja inferior", () => {
     const media = pixelesDeAltura("media", ALTO);
     // Un poco por encima de la media, lanzada hacia arriba: completa.
     assert.strictEqual(
-      alturaTrasArrastre({ pixeles: media + 20, velocidad: 1.2, altoVentana: ALTO }),
+      paradaTrasArrastre({ pixeles: media + 20, velocidad: 1.2, altoVentana: ALTO }),
       "completa",
     );
     // Un poco por encima de la media, lanzada hacia abajo: media, la siguiente por debajo.
     assert.strictEqual(
-      alturaTrasArrastre({ pixeles: media + 20, velocidad: -1.2, altoVentana: ALTO }),
+      paradaTrasArrastre({ pixeles: media + 20, velocidad: -1.2, altoVentana: ALTO }),
       "media",
     );
-    // Desde el resumen hacia abajo no hay nada más bajo: se queda en el resumen.
+    // Desde el resumen hacia abajo: se cierra.
     assert.strictEqual(
-      alturaTrasArrastre({ pixeles: 150, velocidad: -2, altoVentana: ALTO }),
-      "resumen",
+      paradaTrasArrastre({ pixeles: 150, velocidad: -2, altoVentana: ALTO }),
+      "cerrada",
     );
     // Desde casi arriba hacia arriba: completa.
     assert.strictEqual(
-      alturaTrasArrastre({ pixeles: ALTO - 50, velocidad: 2, altoVentana: ALTO }),
+      paradaTrasArrastre({ pixeles: ALTO - 50, velocidad: 2, altoVentana: ALTO }),
       "completa",
     );
+  });
+
+  it("la velocidad al soltar es la del último instante, aunque se repita la posición o el dedo se pare", () => {
+    const muestras = [
+      { y: 700, t: 1000 },
+      { y: 740, t: 1040 },
+      { y: 780, t: 1080 },
+      { y: 780, t: 1082 },
+    ];
+    assert.isBelow(velocidadAlSoltar(muestras, 1090), -0.8);
+    assert.strictEqual(velocidadAlSoltar(muestras, 1400), 0);
+    assert.strictEqual(velocidadAlSoltar([], 1400), 0);
   });
 
   it("mientras se arrastra, la hoja sigue al dedo sin salirse de la pantalla", () => {
     const inicio = pixelesDeAltura("resumen", ALTO);
     assert.strictEqual(altoDuranteArrastre(inicio, 100, ALTO), inicio + 100);
     assert.strictEqual(altoDuranteArrastre(inicio, 5000, ALTO), ALTO - 40);
-    assert.strictEqual(altoDuranteArrastre(inicio, -5000, ALTO), 120);
+    assert.strictEqual(altoDuranteArrastre(inicio, -5000, ALTO), 0);
+  });
+
+  it("un gesto es de la hoja en el tirador, en el resumen y al tirar hacia abajo desde el principio", () => {
+    const abajo = {
+      dx: 0,
+      dy: 40,
+      enElTirador: false,
+      desplazado: false,
+      altura: "media",
+    } as const;
+    assert.strictEqual(duenoDelGesto(abajo), "hoja");
+    assert.strictEqual(duenoDelGesto({ ...abajo, desplazado: true }), "contenido");
+    assert.strictEqual(duenoDelGesto({ ...abajo, dy: -40 }), "contenido");
+    assert.strictEqual(duenoDelGesto({ ...abajo, dy: -40, altura: "resumen" }), "hoja");
+    assert.strictEqual(duenoDelGesto({ ...abajo, dx: 80 }), "contenido");
+    assert.strictEqual(duenoDelGesto({ ...abajo, dy: -40, enElTirador: true }), "hoja");
+    assert.isUndefined(duenoDelGesto({ ...abajo, dy: 3 }));
   });
 
   it("con el teclado, las flechas suben y bajan una altura, e Inicio y Fin van a los extremos", () => {
