@@ -852,7 +852,11 @@ export function PantallaMapa() {
     elegido: () => pendiente()?.posicion ?? posicionSeleccionada(),
   });
 
-  const cerrarFicha = () => navegar(ruta.mapa);
+  const cerrarFicha = () => {
+    // Si no, la ficha de un punto tocado antes se abriría sola al llegar su provincia.
+    setPendiente(undefined);
+    if (seleccionada() !== null) navegar(ruta.mapa);
+  };
 
   // Un toque en el mapa, con la vista de puntos y los puntos a la vista, acerca o abre una ficha.
   // Uno que no toca nada cierra la ficha abierta.
@@ -867,7 +871,7 @@ export function PantallaMapa() {
       mapa.easeTo({ center: mapa.unproject([pixel.x, pixel.y]), zoom: decision.zoom });
     } else if (decision.tipo === "abrir") {
       abrirPunto(decision.indice);
-    } else if (seleccionada() !== null) {
+    } else {
       cerrarFicha();
     }
   };

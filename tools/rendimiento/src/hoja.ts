@@ -42,7 +42,8 @@ const pausa = (ms: number) => new Promise((resolver) => setTimeout(resolver, ms)
 /** Un móvil con la ficha del emplazamiento central abierta en el resumen. */
 interface Movil {
   readonly pagina: Page;
-  readonly tocar: (x: number, y: number) => Promise<void>;
+  /** Un toque; con `temblor`, el dedo baja esos px antes de levantarse. */
+  readonly tocar: (x: number, y: number, temblor?: number) => Promise<void>;
   /** Arrastra el dedo `dy` px desde `y`. Lo suelta en marcha o, con `parar`, tras pararse. */
   readonly arrastrar: (y: number, dy: number, parar?: boolean) => Promise<void>;
   /** Toca la ✕ del panel, sin esperar a que nada se asiente. */
@@ -74,10 +75,11 @@ const manejar = (pagina: Page, cdp: CDPSession): Movil => {
       touchPoints: type === "touchEnd" ? [] : [{ x, y, id: 1 }],
       timestamp: hora / 1000,
     });
-  const tocar = async (x: number, y: number) => {
+  const tocar = async (x: number, y: number, temblor = 0) => {
     await dedo("touchStart", x, y);
     await pausa(40);
-    await dedo("touchEnd", x, y);
+    if (temblor > 0) await dedo("touchMove", x, y + temblor);
+    await dedo("touchEnd", x, y + temblor);
   };
   return {
     pagina,
@@ -87,6 +89,8 @@ const manejar = (pagina: Page, cdp: CDPSession): Movil => {
       const paso = 12;
       const desde = Date.now();
       await dedo("touchStart", X_DEL_DEDO, y, desde);
+      // Como un dedo de verdad, el primer movimiento es de un par de píxeles.
+      await dedo("touchMove", X_DEL_DEDO, y + 2 * Math.sign(dy), desde + paso / 2);
       for (let i = 1; i <= pasos; i += 1) {
         await dedo("touchMove", X_DEL_DEDO, y + (dy * i) / pasos, desde + i * paso);
       }
@@ -148,6 +152,19 @@ const CASOS: ReadonlyArray<Caso> = [
   { nombre: "Escape", hacer: (m) => m.pagina.keyboard.press("Escape"), acaba: undefined },
   { nombre: "tocar el mapa vacío", hacer: (m) => m.tocar(195, 500), acaba: undefined },
   {
+    nombre: "tocar la ✕ con un dedo que tiembla",
+    hacer: async (m) => {
+      const caja = await m.pagina
+        .getByRole("complementary", { name: "Ficha del emplazamiento" })
+        .getByRole("button", { name: "Cerrar" })
+        .first()
+        .boundingBox();
+      if (caja === null) throw new Error("no hay ✕");
+      await m.tocar(caja.x + caja.width / 2, caja.y + caja.height / 2, 7);
+    },
+    acaba: undefined,
+  },
+  {
     nombre: "lanzarla hacia abajo desde el tirador",
     hacer: async (m) => m.arrastrar(((await m.arriba()) ?? 0) + TIRADOR, 90),
     acaba: undefined,
@@ -186,8 +203,12 @@ const CASOS: ReadonlyArray<Caso> = [
       await hastaCompleta(m);
       await m.arrastrar(700, -400, true);
       await pausa(ASENTARSE_MS);
-      if ((await m.desplazado()) < 200) throw new Error("el contenido no se ha desplazado");
+      const antes = await m.desplazado();
+      if (antes < 200) throw new Error("el contenido no se ha desplazado");
       await m.arrastrar(300, 100, true);
+      await pausa(ASENTARSE_MS);
+      const despues = await m.desplazado();
+      if (despues >= antes) throw new Error("el contenido no ha vuelto atrás");
     },
     acaba: "completa",
   },
@@ -222,6 +243,8 @@ const CASOS: ReadonlyArray<Caso> = [
     hacer: async (m) => {
       await m.arrastrar(((await m.arriba()) ?? 0) + TIRADOR, -300);
       await pausa(espera);
+      const altura = await m.altura();
+      if (altura === "resumen") throw new Error("la hoja no ha subido");
       await m.tocarCerrar();
     },
     acaba: undefined,

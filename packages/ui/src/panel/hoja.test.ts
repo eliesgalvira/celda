@@ -5,6 +5,7 @@ import {
   alturaTrasToque,
   altoDuranteArrastre,
   duenoDelGesto,
+  esArrastre,
   paradaTrasArrastre,
   pixelesDeAltura,
   velocidadAlSoltar,
@@ -109,7 +110,11 @@ describe("alturas de la hoja inferior", () => {
     assert.strictEqual(duenoDelGesto({ ...abajo, dy: -40, altura: "resumen" }), "hoja");
     assert.strictEqual(duenoDelGesto({ ...abajo, dx: 80 }), "contenido");
     assert.strictEqual(duenoDelGesto({ ...abajo, dy: -40, enElTirador: true }), "hoja");
-    assert.isUndefined(duenoDelGesto({ ...abajo, dy: 3 }));
+  });
+
+  it("un dedo que tiembla sobre un botón lo pulsa, y no arrastra", () => {
+    assert.isFalse(esArrastre({ dx: 5, dy: 7 }));
+    assert.isTrue(esArrastre({ dx: 0, dy: -12 }));
   });
 
   it("con el teclado, las flechas suben y bajan una altura, e Inicio y Fin van a los extremos", () => {

@@ -25,8 +25,8 @@ const HUECO_ARRIBA = 64;
 const FRACCION_MEDIA = 0.56;
 /** Lo que queda libre arriba mientras se arrastra: la hoja no tapa la barra del navegador. */
 const HUECO_MINIMO_ARRASTRE = 40;
-/** Desplazamiento a partir del cual un toque pasa a ser un arrastre, en px. */
-const UMBRAL_DE_ARRASTRE = 6;
+/** Desplazamiento a partir del cual un toque pasa a ser un arrastre, en px: ningún dedo está quieto. */
+const UMBRAL_DE_ARRASTRE = 10;
 /** Por encima de esta velocidad (px/ms) soltar es lanzar: sigue hacia donde iba. */
 const VELOCIDAD_DE_LANZAMIENTO = 0.4;
 /** Lo último del gesto que cuenta para la velocidad, en ms. */
@@ -57,26 +57,34 @@ const enIndice = (i: number): AlturaHoja =>
 export const alturaTrasToque = (actual: AlturaHoja): AlturaHoja =>
   actual === "completa" ? "resumen" : enIndice(indice(actual) + 1);
 
-export interface Movimiento {
-  /** Lo que se ha movido el dedo desde que tocó, en px; `dy` es positivo hacia abajo. */
+/** Lo que se ha movido el dedo desde que tocó, en px; `dy` es positivo hacia abajo. */
+export interface Desplazamiento {
   readonly dx: number;
   readonly dy: number;
+}
+
+/** Si el dedo se ha movido bastante para que el gesto ya no sea un toque. */
+export const esArrastre = ({ dx, dy }: Desplazamiento): boolean =>
+  Math.hypot(dx, dy) >= UMBRAL_DE_ARRASTRE;
+
+export interface Movimiento extends Desplazamiento {
   readonly enElTirador: boolean;
   /** Lo que hay bajo el dedo está desplazado: hacia abajo aún tiene recorrido. */
   readonly desplazado: boolean;
   readonly altura: AlturaHoja;
 }
 
+export type Dueno = "hoja" | "contenido";
+
 /**
- * De quién es un gesto: de la hoja, que se arrastra, o del contenido, que se desplaza. `undefined`
- * mientras no se ha movido bastante para saberlo.
+ * De quién es un gesto por la dirección que lleva: de la hoja, que se arrastra, o del contenido, que
+ * se desplaza.
  *
  * En el tirador es siempre de la hoja, y en el resumen, donde el contenido no se desplaza, también.
  * Más arriba, del contenido, salvo tirar hacia abajo cuando ya está al principio.
  */
-export const duenoDelGesto = (movimiento: Movimiento): "hoja" | "contenido" | undefined => {
+export const duenoDelGesto = (movimiento: Movimiento): Dueno => {
   const { dx, dy, enElTirador, desplazado, altura } = movimiento;
-  if (Math.hypot(dx, dy) < UMBRAL_DE_ARRASTRE) return undefined;
   if (enElTirador) return "hoja";
   if (Math.abs(dx) > Math.abs(dy)) return "contenido";
   return altura === "resumen" || (dy > 0 && !desplazado) ? "hoja" : "contenido";

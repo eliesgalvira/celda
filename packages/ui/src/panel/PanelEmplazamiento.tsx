@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web";
-import { createEffect, createSignal } from "solid-js";
+import { createSignal } from "solid-js";
 
 import { BotonCerrar } from "../Boton.tsx";
 import { recursoFijo } from "../recurso.ts";
@@ -9,7 +9,9 @@ import {
   alturaTrasToque,
   altoDuranteArrastre,
   CONSULTA_DE_LA_HOJA,
+  type Dueno,
   duenoDelGesto,
+  esArrastre,
   type Muestra,
   paradaTrasArrastre,
   pixelesDeAltura,
@@ -23,7 +25,9 @@ interface Gesto {
   readonly inicioAlto: number;
   readonly enElTirador: boolean;
   readonly desplazado: boolean;
-  /** Ya se sabe que es de la hoja: la arrastra. */
+  /** De quién es, por hacia dónde va. Puede cambiar hasta que se mueve bastante para arrastrar. */
+  dueno: Dueno | undefined;
+  /** Ya no es un toque: arrastra la hoja. */
   arrastrando: boolean;
   alto: number;
   readonly muestras: Array<Muestra>;
@@ -88,14 +92,11 @@ export function PanelEmplazamiento(props: PanelEmplazamientoProps) {
     };
   });
 
-  // El resumen enseña el principio de la ficha y no se desplaza: si se baja a él con la ficha
-  // desplazada, sin esto se quedaría a medias.
-  createEffect(
-    () => props.altura,
-    (altura) => {
-      if (altura === "resumen" && cuerpo !== undefined) cuerpo.scrollTop = 0;
-    },
-  );
+  const cambiarAltura = (altura: AlturaHoja) => {
+    // El resumen no se desplaza: al bajar a él con la ficha desplazada se quedaría a medias.
+    if (altura === "resumen" && cuerpo !== undefined) cuerpo.scrollTop = 0;
+    props.alCambiarAltura(altura);
+  };
 
   /** Si lo que hay bajo el dedo, hasta el panel, está desplazado hacia abajo. */
   const estaDesplazado = (desde: Element): boolean => {
@@ -126,6 +127,7 @@ export function PanelEmplazamiento(props: PanelEmplazamientoProps) {
       inicioAlto: alto,
       enElTirador,
       desplazado: estaDesplazado(target),
+      dueno: undefined,
       arrastrando: false,
       alto,
       muestras: [{ y: evento.clientY, t: evento.timeStamp }],
@@ -135,17 +137,21 @@ export function PanelEmplazamiento(props: PanelEmplazamientoProps) {
   const mover = (evento: PointerEvent) => {
     const actual = gesto;
     if (actual?.puntero !== evento.pointerId) return;
+    const dx = evento.clientX - actual.inicioX;
     const dy = evento.clientY - actual.inicioY;
     if (!actual.arrastrando) {
-      const dueno = duenoDelGesto({
-        dx: evento.clientX - actual.inicioX,
+      actual.dueno = duenoDelGesto({
+        dx,
         dy,
         enElTirador: actual.enElTirador,
         desplazado: actual.desplazado,
         altura: props.altura,
       });
-      if (dueno === "contenido") gesto = undefined;
-      if (dueno !== "hoja") return;
+      if (!esArrastre({ dx, dy })) return;
+      if (actual.dueno === "contenido") {
+        gesto = undefined;
+        return;
+      }
       actual.arrastrando = true;
       panel?.setPointerCapture(evento.pointerId);
     }
@@ -154,9 +160,13 @@ export function PanelEmplazamiento(props: PanelEmplazamientoProps) {
     setArrastre(actual.alto);
   };
 
-  /** El `pointermove` llega antes que su `touchmove`, así que ya se sabe de quién es el gesto. */
+  /**
+   * El `pointermove` llega antes que su `touchmove`, así que ya se sabe de quién es el gesto. Se
+   * cancela desde el primero, sin esperar a que sea un arrastre: si el navegador empieza a desplazar,
+   * ya no lo suelta.
+   */
   const reclamar = (evento: TouchEvent) => {
-    if (gesto?.arrastrando === true) evento.preventDefault();
+    if (gesto?.dueno === "hoja") evento.preventDefault();
   };
 
   const soltar = (evento: PointerEvent) => {
@@ -171,7 +181,7 @@ export function PanelEmplazamiento(props: PanelEmplazamientoProps) {
       altoVentana: altoVentana(),
     });
     if (parada === "cerrada") props.alCerrar();
-    else props.alCambiarAltura(parada);
+    else cambiarAltura(parada);
   };
 
   /** El sistema se queda con el gesto: la hoja vuelve a donde estaba. */
@@ -223,15 +233,15 @@ export function PanelEmplazamiento(props: PanelEmplazamientoProps) {
           type="button"
           title="Arrastra o toca para cambiar la altura de la ficha"
           class={
-            "absolute inset-0 flex cursor-grab flex-col items-center justify-center gap-1 select-none " +
+            "absolute inset-0 flex cursor-grab flex-col items-center justify-center gap-1 touch-none select-none " +
             "active:cursor-grabbing md:hidden"
           }
-          onClick={() => props.alCambiarAltura(alturaTrasToque(props.altura))}
+          onClick={() => cambiarAltura(alturaTrasToque(props.altura))}
           onKeyDown={(evento) => {
             const nueva = alturaConTecla(props.altura, evento.key);
             if (nueva !== undefined) {
               evento.preventDefault();
-              props.alCambiarAltura(nueva);
+              cambiarAltura(nueva);
             }
           }}
         >
@@ -249,7 +259,10 @@ export function PanelEmplazamiento(props: PanelEmplazamientoProps) {
         ref={(elemento) => {
           cuerpo = elemento;
         }}
-        class="min-h-0 flex-1 overflow-y-auto overscroll-contain max-md:group-data-[altura=resumen]/panel:overflow-hidden"
+        class={
+          "min-h-0 flex-1 overflow-y-auto overscroll-contain " +
+          "max-md:group-data-[altura=resumen]/panel:touch-pan-x max-md:group-data-[altura=resumen]/panel:overflow-hidden"
+        }
       >
         {props.children}
       </div>
