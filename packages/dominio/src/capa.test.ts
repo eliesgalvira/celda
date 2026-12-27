@@ -98,6 +98,7 @@ describe("capa de emplazamientos", () => {
       estado: "verificado",
       confianza: "media",
       conflictos: [],
+      fuentes: [],
       datosDel: 0,
     };
     const suya: Banda = { referencia: "a", compania: "vodafone", rangos: [], mhz: 800, anio: 2024 };
