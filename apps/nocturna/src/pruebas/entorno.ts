@@ -12,6 +12,7 @@ import {
   type AlmacenDelArchivo,
 } from "@celda/publicacion/almacen";
 import { almacenEnCarpeta } from "@celda/publicacion/almacenes/carpeta";
+import type { Produccion } from "@celda/publicacion/despliegue";
 import { zonasDePublicacion } from "@celda/publicacion/zonas";
 import { NodeServices } from "@effect/platform-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
@@ -129,6 +130,8 @@ export interface Variante {
   readonly archivo?: string;
   /** Los paquetes del archivo de páginas en R2. Sin ellos, se quedan en la carpeta de copias. */
   readonly archivoEnR2?: Layer.Layer<AlmacenDelArchivo>;
+  /** Las capas que sirve producción. Sin ellas no se comprueba el despliegue. */
+  readonly produccion?: Layer.Layer<Produccion>;
   readonly interruptores?: Interruptores;
   /** El buzón de Convex del que se lee lo aceptado. */
   readonly buzon?: Layer.Layer<AceptadasDelBuzon>;
@@ -165,6 +168,7 @@ export const unaNoche = (
 
       variante.copiasEnR2 ?? Layer.empty,
       variante.archivoEnR2 ?? Layer.empty,
+      variante.produccion ?? Layer.empty,
       archivoNocturno(variante.archivo ?? entorno.archivo),
     ).pipe(
       Layer.provideMerge(

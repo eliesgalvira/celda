@@ -8,6 +8,7 @@ import * as FetchHttpClient from "effect/unstable/http/FetchHttpClient";
 import type { AlmacenDeCopias, AlmacenDeFicheros, AlmacenDelArchivo } from "./almacen.ts";
 import { almacenEnCarpeta } from "./almacenes/carpeta.ts";
 import { almacenEnR2, archivoEnR2, copiasEnR2 } from "./almacenes/r2.ts";
+import { type Produccion, produccionEn } from "./despliegue.ts";
 
 /**
  * Dónde se publica, según la configuración:
@@ -76,6 +77,18 @@ export const archivoDesdeConfig = Effect.map(
   (r2): Option.Option<Layer.Layer<AlmacenDelArchivo>> =>
     Option.map(r2, (credenciales) =>
       archivoEnR2(credenciales).pipe(Layer.provide(FetchHttpClient.layer)),
+    ),
+);
+
+/**
+ * Las capas que sirve producción, en `CELDA_ALMACEN_ORIGEN`, para comprobar que se despliega lo que
+ * se publica en R2. `None` sin cubo de R2 o sin esa variable: en local no hay despliegue.
+ */
+export const produccionDesdeConfig = Effect.map(
+  Config.all({ origen: Config.option(Config.String("CELDA_ALMACEN_ORIGEN")), r2: configR2 }),
+  ({ origen, r2 }): Option.Option<Layer.Layer<Produccion>> =>
+    Option.map(Option.all([origen, r2]), ([url]) =>
+      produccionEn(url).pipe(Layer.provide(FetchHttpClient.layer)),
     ),
 );
 

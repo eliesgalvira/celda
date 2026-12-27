@@ -146,12 +146,12 @@ export const codificarDespliegue = Schema.encodeSync(DespliegueEnJson);
 export class Produccion extends Context.Service<
   Produccion,
   {
-    /** Un fichero por su ruta desde la raíz del sitio, `capas/vigente.json`; `None` si da 404. */
+    /** Un fichero por su ruta desde la URL de `produccionEn`; `None` si da 404. */
     readonly leer: (ruta: string) => Effect.Effect<Option.Option<string>, VercelNoDisponible>;
   }
 >()("@celda/publicacion/despliegue/Produccion") {}
 
-/** Producción en `sitio`, `https://celda.elies.site`, leída sin caché. */
+/** Producción en `sitio`, `https://celda.elies.site` o sus `/capas`, leída sin caché. */
 export const produccionEn = (sitio: string) =>
   Layer.effect(
     Produccion,
@@ -161,6 +161,18 @@ export const produccionEn = (sitio: string) =>
       return Produccion.of({ leer: (ruta) => leerDeVercel(http, `${raiz}/${ruta}`) });
     }),
   );
+
+/**
+ * La versión que sirve producción, leída de las capas (`produccionEn` con `…/capas`), o `None` si
+ * no sirve ninguna que se entienda.
+ */
+export const versionEnProduccion = Effect.gen(function* () {
+  const servido = yield* (yield* Produccion).leer(FICHERO_VIGENTE);
+  return Option.map(
+    Option.flatMap(servido, (contenido) => Result.getSuccess(decodificarVigente(contenido))),
+    ({ version }) => version,
+  );
+});
 
 /** Una de las dos señales, con lo que se ha visto y por qué en una frase para el registro. */
 export interface Senal {

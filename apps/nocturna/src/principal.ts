@@ -9,6 +9,7 @@ import {
   archivoDesdeConfig,
   copiasDesdeConfig,
   despliegueDesdeConfig,
+  produccionDesdeConfig,
 } from "@celda/publicacion/configuracion";
 import { produccionEn } from "@celda/publicacion/despliegue";
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
@@ -215,6 +216,7 @@ const principal = Effect.gen(function* () {
   const almacen = yield* almacenDesdeConfig;
   const copias = yield* copiasDesdeConfig;
   const archivoEnR2 = yield* archivoDesdeConfig;
+  const produccion = yield* produccionDesdeConfig;
   const publicador = Option.match(almacen, {
     onNone: () => sinAlmacen,
     onSome: (capa) => publicadorEn(zonas).pipe(Layer.provide(capa)),
@@ -234,6 +236,7 @@ const principal = Effect.gen(function* () {
 
     Option.getOrElse(copias, () => Layer.empty),
     Option.getOrElse(archivoEnR2, () => Layer.empty),
+    Option.getOrElse(produccion, () => Layer.empty),
     archivoNocturno(c.archivo),
   ).pipe(Layer.provideMerge(base));
 
