@@ -859,6 +859,33 @@ describe("panel del emplazamiento", () => {
       assert.deepStrictEqual(pedidosDeBaremos(origen), [URL_DEL_BAREMO]);
       assert.deepStrictEqual(origen.abiertas(), []);
     });
+
+    it("si la siguiente ficha sale de una versión más reciente, se compara con el baremo de esa", async () => {
+      const { findByRole, findByText, origen } = abrir(CON_MEDIDAS.clave);
+      await responder(origen, CON_MEDIDAS);
+      await findByRole("heading", { name: TITULO_CAMPUS_NORD });
+      await contestar(origen, URL_DEL_BAREMO, 404, "");
+
+      // Se publica otra versión, y el origen retira los lotes de la del mapa.
+      const manana = NOCHE + 86_400_000;
+      const nueva = publicacionDePrueba(versionDeCapa(manana), manana, [PEDRALBES_CON_MEDIDAS]);
+      navegar(ruta.emplazamiento(PEDRALBES.clave, "08"));
+      flush();
+      await contestar(origen, urlDelLote(PEDRALBES.clave), 404, "");
+      for (const prefijo of ["vigente.json", "resumen@", "provincias/08/", "fichas/08/"]) {
+        const fichero = [...nueva.ficheros.keys()].find((f) => f.startsWith(prefijo)) ?? "";
+        await contestar(origen, `${ORIGEN}/${fichero}`, 200, nueva.ficheros.get(fichero) ?? "");
+      }
+      await contestar(
+        origen,
+        `${ORIGEN}/${ficheroDeBaremo(nueva.version, "08")}`,
+        200,
+        generarBaremo({ ...BAREMO, version: nueva.version }),
+      );
+      assert.isNotNull(
+        await findByText(/^Se compara con las medidas de la provincia de Barcelona/u),
+      );
+    });
   });
 
   it("la dirección con el emplazamiento se puede compartir: al cargarla abre su ficha", () => {

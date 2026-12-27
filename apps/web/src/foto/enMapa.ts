@@ -84,6 +84,7 @@ export interface MapaParaFoto extends MapaConFoto {
     readonly zoom: number;
     readonly offset: [number, number];
   }) => void;
+  readonly stop: () => void;
   readonly on: (
     evento: "movestart" | "moveend" | "idle",
     escuchador: (movimiento: Movimiento) => void,
@@ -212,6 +213,8 @@ export const lienzoDeFoto = (mapa: MapaParaFoto, esperar: Esperar): LienzoDeFoto
         mapa.on("idle", alQuedarQuieto);
         dejarElPlazo = esperar(PLAZO_DEL_EDIFICIO_MS, alQuedarQuieto);
       };
+      // Un vuelo a medias da su `moveend` al pararlo: se para antes de esperar el de este.
+      mapa.stop();
       mapa.on("moveend", alParar);
       // Con la preferencia de reducir movimiento, MapLibre salta en lugar de volar.
       mapa.flyTo({

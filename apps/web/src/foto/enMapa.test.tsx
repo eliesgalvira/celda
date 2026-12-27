@@ -556,7 +556,12 @@ const mapaDePrueba = (pintado: Partial<Record<string, ReadonlyArray<RasgoDelMapa
     removeLayer: prohibida("removeLayer"),
     addSource: prohibida("addSource"),
     removeSource: prohibida("removeSource"),
+    // Como MapLibre: parar el movimiento en curso da su `moveend` en el acto.
+    stop: () => {
+      for (const escuchador of escuchadores.get("moveend") ?? []) escuchador({});
+    },
     flyTo: (opciones) => {
+      mapa.stop();
       vuelos.push({ ...opciones });
     },
     on: (evento, escuchador) => {
