@@ -164,9 +164,13 @@ export const carpetaDelArchivo = (copias: OpcionesCopias) =>
 
 const COPIA = /^ingesta-.+\.sqlite$/u;
 
+/** Una copia a medias, con el diario que SQLite le deja al lado si se corta. */
+const COPIA_PARCIAL = /^ingesta-.+\.sqlite\.parcial/u;
+
 /**
  * Copia la base a la carpeta de copias (`ingesta-<fecha>.sqlite`) y borra las más viejas hasta
- * dejar `conservar`. Devuelve la ruta de la copia.
+ * dejar `conservar`. Devuelve la ruta de la copia. Se escribe como `.parcial` y solo entera toma su
+ * nombre, así que una copia a medias nunca cuenta como una de las que se conservan.
  */
 export const copiarBase = Effect.fn("Nocturna.copiarBase")(function* (opciones: OpcionesCopias) {
   const fs = yield* FileSystem.FileSystem;
@@ -178,9 +182,16 @@ export const copiarBase = Effect.fn("Nocturna.copiarBase")(function* (opciones: 
     `ingesta-${DateTime.formatIso(ahora).replaceAll(":", "-")}.sqlite`,
   );
   yield* fs.makeDirectory(opciones.carpeta, { recursive: true });
-  if (!(yield* fs.exists(destino))) {
-    yield* base.copiar(destino);
-  }
+  const borrarParciales = Effect.gen(function* () {
+    for (const resto of yield* fs.readDirectory(opciones.carpeta)) {
+      if (COPIA_PARCIAL.test(resto)) yield* fs.remove(path.join(opciones.carpeta, resto));
+    }
+  });
+  yield* borrarParciales;
+  const parcial = `${destino}.parcial`;
+  // Con el disco lleno, lo que deja una copia fallida le quitaría el sitio al archivo de páginas.
+  yield* base.copiar(parcial).pipe(Effect.tapError(() => borrarParciales));
+  yield* fs.rename(parcial, destino);
   // El nombre lleva la fecha ISO: en orden alfabético, las más nuevas van al final.
   const copias = (yield* fs.readDirectory(opciones.carpeta))
     .filter((nombre) => COPIA.test(nombre))

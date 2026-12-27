@@ -24,6 +24,7 @@ import {
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -425,6 +426,43 @@ describe("ingesta nocturna (base SQLite, almacén en carpeta, registro oficial g
           assert.strictEqual(tras.publicacion.tipo, "barrido");
           const fuente = yield* registroDe(entorno);
           assert.deepStrictEqual(fuente.ultima?.cambios.observaciones, SIN_CAMBIOS.observaciones);
+        }),
+      ),
+  );
+
+  it.effect(
+    "una copia que falla a medias se dice en el diario, no para la noche ni cuenta entre las copias",
+    () =>
+      conEntorno((entorno) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const grabada = yield* muestraCampusNord;
+          yield* TestClock.setTime(NOCHE);
+          const buena = yield* unaNoche(entorno, registroOficial(grabada));
+          // Lo que deja un corte a mitad de una copia.
+          const cortada = path.join(
+            entorno.copias,
+            "ingesta-2026-09-27T00-00-00.000Z.sqlite.parcial",
+          );
+          yield* fs.writeFileString(cortada, "a medias");
+          yield* TestClock.adjust(DIA);
+          // La copia de esta noche no puede ocupar su sitio, porque hay una carpeta.
+          const fecha = DateTime.formatIso(DateTime.makeUnsafe(NOCHE + DIA)).replaceAll(":", "-");
+          yield* fs.makeDirectory(path.join(entorno.copias, `ingesta-${fecha}.sqlite`));
+          const noche = yield* unaNoche(entorno, registroOficial(grabada));
+          assert.isUndefined(noche.copia);
+          assert.isDefined(noche.archivo);
+          assert.isTrue(yield* fs.exists(buena.copia ?? ""));
+          assert.isFalse(yield* fs.exists(cortada));
+          // SQLite no puede escribir donde no hay carpeta, y es un fallo que se puede tratar.
+          const fallo = yield* conBase(
+            entorno.base,
+            Effect.flatMap(BaseNocturna, (base) =>
+              Effect.flip(base.copiar(path.join(entorno.copias, "no-existe", "ingesta.sqlite"))),
+            ),
+          );
+          assert.strictEqual(fallo._tag, "SqlError");
         }),
       ),
   );

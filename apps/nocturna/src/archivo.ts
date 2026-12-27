@@ -16,6 +16,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 import * as NodeZlib from "node:zlib";
@@ -83,6 +84,32 @@ const tablas = (en: string): ReadonlyArray<string> => [
 export const ESQUEMA_DEL_ARCHIVO: ReadonlyArray<ReadonlyArray<string>> = [
   [...tablas(""), `CREATE INDEX lecturas_por_pagina ON lecturas (pagina, id)`],
 ];
+
+/**
+ * Qué archivo es el de `base` (``, `paquete.` u `origen.`): un número al azar que cada uno pone en
+ * su cabecera al sacar su primer paquete, y que llevan todos los suyos. 0 en un archivo sin
+ * paquetes y en los paquetes de antes del 27/12/2026.
+ */
+const identidadDe = (sql: SqlClient.SqlClient, base: "" | "paquete." | Empaquetado["origen"]) =>
+  Effect.map(
+    sql.unsafe<{ readonly application_id: number }>(`PRAGMA ${base}application_id`),
+    ([fila]) => fila?.application_id ?? 0,
+  );
+
+/**
+ * Cuántas filas de un paquete adjunto tienen el `id` de otra fila del archivo, o su huella o su URL
+ * con otro `id`. Las lecturas citan los `id` del archivo del que salieron, así que en uno que ya
+ * los usa para otra cosa pasarían a citar la página de otra estación base. Es lo que descubre la
+ * mezcla con los paquetes de antes, que no dicen de qué archivo son.
+ */
+const CRUZADAS = `SELECT
+    (SELECT count(*) FROM paquete.contenidos p JOIN main.contenidos m
+      ON m.id = p.id OR m.huella = p.huella WHERE m.id <> p.id OR m.huella <> p.huella)
+  + (SELECT count(*) FROM paquete.paginas p JOIN main.paginas m
+      ON m.id = p.id OR m.url = p.url WHERE m.id <> p.id OR m.url <> p.url)
+  + (SELECT count(*) FROM paquete.lecturas p JOIN main.lecturas m ON m.id = p.id
+      WHERE m.pagina <> p.pagina OR m.contenido <> p.contenido OR m.leida_en <> p.leida_en)
+  AS n`;
 
 /** Las columnas de cada tabla, en orden, para copiarlas entre el archivo y un paquete. */
 const COLUMNAS = {
@@ -247,11 +274,15 @@ export interface FichaArchivada {
   readonly huella: string;
 }
 
-/** Un paquete que no es de la versión del archivo, o que no es un paquete. */
+/** Un paquete que no es de la versión del archivo, que no es un paquete o que es de otro archivo. */
 export class PaqueteIncompatible extends Schema.TaggedError<PaqueteIncompatible>()(
   "PaqueteIncompatible",
   { paquete: Schema.String, motivo: Schema.String },
-) {}
+) {
+  override get message() {
+    return `No se puede usar ${this.paquete}: ${this.motivo}`;
+  }
+}
 
 /**
  * El archivo de la ingesta nocturna, además de archivar: sacar paquetes, rehacerlo desde ellos y
@@ -271,7 +302,19 @@ export class ArchivoNocturno extends Context.Service<
     readonly empaquetar: (
       carpeta: string,
     ) => Effect.Effect<Paquetes | undefined, ArchivoNoDisponible>;
-    /** Añade al archivo lo que tiene un paquete y aún no tenía. */
+    /**
+     * Vuelve a escribir en `carpeta` los paquetes que el archivo ya sacó y que no están entre
+     * `estan`. Pasa si la carpeta era entonces la de debajo de un disco sin montar. Devuelve sus
+     * nombres.
+     */
+    readonly reponer: (
+      carpeta: string,
+      estan: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<string>, ArchivoNoDisponible>;
+    /**
+     * Añade al archivo lo que tiene un paquete y aún no tenía. Si el paquete salió de otro archivo,
+     * que numera sus filas igual, falla sin añadir nada.
+     */
     readonly restaurar: (
       paquete: string,
     ) => Effect.Effect<void, ArchivoNoDisponible | PaqueteIncompatible>;
@@ -376,24 +419,77 @@ interface Empaquetado {
 }
 
 /**
+ * Escribe un paquete con las filas de `de` (sin incluir) a `a`: un SQLite con las tablas del
+ * archivo, la versión de su esquema y su fila en `paquetes`. Se escribe con otro nombre y se
+ * renombra al acabar, así que uno con su nombre está siempre entero.
+ */
+const escribirPaquete = (
+  { sql, fs }: Conexion,
+  ruta: string,
+  {
+    origen,
+    nombre,
+    hechoEn,
+    de,
+    a,
+  }: Tramos & {
+    readonly origen: Empaquetado["origen"];
+    readonly nombre: string;
+    readonly hechoEn: number;
+  },
+) =>
+  Effect.gen(function* () {
+    const parcial = `${ruta}.parcial`;
+    yield* fs.remove(parcial, { force: true });
+    yield* sql.unsafe("ATTACH DATABASE ? AS paquete", [parcial]);
+    yield* Effect.ensuring(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          for (const sentencia of tablas("paquete.")) yield* sql.unsafe(sentencia);
+          yield* sql.unsafe(`PRAGMA paquete.user_version = ${ESQUEMA_DEL_ARCHIVO.length}`);
+          yield* sql.unsafe(`PRAGMA paquete.application_id = ${yield* identidadDe(sql, origen)}`);
+          for (const tabla of TABLAS) {
+            yield* sql.unsafe(
+              `INSERT INTO paquete.${tabla} (${COLUMNAS[tabla]})
+                SELECT ${COLUMNAS[tabla]} FROM ${origen}${tabla} WHERE id > ? AND id <= ?`,
+              [de[tabla], a[tabla]],
+            );
+          }
+          yield* sql.unsafe(
+            `INSERT INTO paquete.paquetes (${COLUMNAS.paquetes}) VALUES (?, ?, ?, ?, ?)`,
+            [nombre, a.contenidos, a.paginas, a.lecturas, hechoEn],
+          );
+        }),
+      ),
+      soltarPaquete(sql),
+    );
+    yield* fs.rename(parcial, ruta);
+  });
+
+/** Borra de `carpeta` lo que dejó a medias una escritura cortada. */
+const borrarParciales = ({ fs, path }: Conexion, carpeta: string) =>
+  Effect.gen(function* () {
+    for (const resto of yield* fs.readDirectory(carpeta)) {
+      if (resto.endsWith(".parcial")) yield* fs.remove(path.join(carpeta, resto));
+    }
+  });
+
+/**
  * Saca a `carpeta` las filas de `desde` (sin incluir) a `hasta` en paquetes de `tamano` bytes como
- * mucho (`partir`), `<raiz>-001.sqlite`, `<raiz>-002.sqlite`… Cada uno es un SQLite con las tablas
- * del archivo, la versión de su esquema y su fila en `paquetes`, y se rehace el archivo con ellos
- * en cualquier orden. Cada uno se escribe con otro nombre y se renombra al acabar, así que uno con
- * su nombre está siempre entero. Tras renombrar cada uno se llama a `alEscribir`. Devuelve sus
- * rutas.
+ * mucho (`partir`), `<raiz>-001.sqlite`, `<raiz>-002.sqlite`… (`escribirPaquete`). Con ellos se
+ * rehace el archivo en cualquier orden. Tras escribir cada uno se llama a `alEscribir`. Devuelve
+ * sus rutas.
  */
 const escribirPaquetes = <E, R>(
-  { sql, fs, path }: Conexion,
+  conexion: Conexion,
   empaquetado: Empaquetado,
   alEscribir: (nombre: string, hasta: Cotas) => Effect.Effect<void, E, R>,
 ) =>
   Effect.gen(function* () {
-    const { origen, carpeta, raiz, desde, hasta } = empaquetado;
+    const { sql, fs, path } = conexion;
+    const { origen, carpeta, raiz, desde, hasta, hechoEn } = empaquetado;
     yield* fs.makeDirectory(carpeta, { recursive: true });
-    for (const resto of yield* fs.readDirectory(carpeta)) {
-      if (resto.endsWith(".parcial")) yield* fs.remove(path.join(carpeta, resto));
-    }
+    yield* borrarParciales(conexion, carpeta);
     const filas: Record<Tabla, ReadonlyArray<FilaQueOcupa>> = {
       contenidos: [],
       paginas: [],
@@ -413,29 +509,7 @@ const escribirPaquetes = <E, R>(
     for (const [indice, { de, a }] of tramos.entries()) {
       const nombre = `${raiz}-${String(indice + 1).padStart(3, "0")}.sqlite`;
       const ruta = path.join(carpeta, nombre);
-      const parcial = `${ruta}.parcial`;
-      yield* sql.unsafe("ATTACH DATABASE ? AS paquete", [parcial]);
-      yield* Effect.ensuring(
-        sql.withTransaction(
-          Effect.gen(function* () {
-            for (const sentencia of tablas("paquete.")) yield* sql.unsafe(sentencia);
-            yield* sql.unsafe(`PRAGMA paquete.user_version = ${ESQUEMA_DEL_ARCHIVO.length}`);
-            for (const tabla of TABLAS) {
-              yield* sql.unsafe(
-                `INSERT INTO paquete.${tabla} (${COLUMNAS[tabla]})
-                  SELECT ${COLUMNAS[tabla]} FROM ${origen}${tabla} WHERE id > ? AND id <= ?`,
-                [de[tabla], a[tabla]],
-              );
-            }
-            yield* sql.unsafe(
-              `INSERT INTO paquete.paquetes (${COLUMNAS.paquetes}) VALUES (?, ?, ?, ?, ?)`,
-              [nombre, a.contenidos, a.paginas, a.lecturas, empaquetado.hechoEn],
-            );
-          }),
-        ),
-        soltarPaquete(sql),
-      );
-      yield* fs.rename(parcial, ruta);
+      yield* escribirPaquete(conexion, ruta, { origen, nombre, hechoEn, de, a });
       yield* alEscribir(nombre, a);
       rutas.push(ruta);
     }
@@ -553,6 +627,11 @@ const archivoSobre = (fichero: string, tamanoDePaquete: number, sql: SqlClient.S
       const hasta = mayores(comoCotas(ultimas, CERO), desde);
       if (TABLAS.every((tabla) => hasta[tabla] <= desde[tabla])) return undefined;
 
+      if ((yield* identidadDe(sql, "")) === 0) {
+        yield* sql.unsafe(
+          `PRAGMA application_id = ${yield* Random.nextIntBetween(1, 2 ** 31 - 1)}`,
+        );
+      }
       const fecha = DateTime.formatIso(DateTime.makeUnsafe(ahora)).replaceAll(":", "-");
       const rutas = yield* escribirPaquetes(
         { sql, fs, path },
@@ -583,6 +662,38 @@ const archivoSobre = (fichero: string, tamanoDePaquete: number, sql: SqlClient.S
       return hechos;
     }, Effect.mapError(noDisponible));
 
+    const reponer = Effect.fn("Archivo.reponer")(function* (
+      carpeta: string,
+      estan: ReadonlyArray<string>,
+    ) {
+      const sacados = yield* sql<{
+        readonly nombre: string;
+        readonly contenidos: number;
+        readonly paginas: number;
+        readonly lecturas: number;
+        readonly hecho_en: number;
+      }>`SELECT nombre, contenidos_hasta AS contenidos, paginas_hasta AS paginas,
+          lecturas_hasta AS lecturas, hecho_en
+        FROM paquetes ORDER BY contenidos_hasta, paginas_hasta, lecturas_hasta`;
+      const repuestos: Array<string> = [];
+      let de = CERO;
+      for (const { nombre, hecho_en: hechoEn, ...a } of sacados) {
+        if (!estan.includes(nombre)) {
+          yield* fs.makeDirectory(carpeta, { recursive: true });
+          yield* escribirPaquete({ sql, fs, path }, path.join(carpeta, nombre), {
+            origen: "",
+            nombre,
+            hechoEn,
+            de,
+            a,
+          });
+          repuestos.push(nombre);
+        }
+        de = a;
+      }
+      return repuestos;
+    }, Effect.mapError(noDisponible));
+
     const restaurar = Effect.fn("Archivo.restaurar")(function* (paquete: string) {
       yield* sql
         .unsafe("ATTACH DATABASE ? AS paquete", [paquete])
@@ -598,17 +709,32 @@ const archivoSobre = (fichero: string, tamanoDePaquete: number, sql: SqlClient.S
               motivo: `es de la versión ${version?.user_version ?? 0} del archivo, y este es de la ${ESQUEMA_DEL_ARCHIVO.length}`,
             });
           }
+          const suya = yield* identidadDe(sql, "paquete.").pipe(Effect.mapError(noDisponible));
+          const nuestra = yield* identidadDe(sql, "").pipe(Effect.mapError(noDisponible));
+          const [ajenas] = yield* sql
+            .unsafe<{ readonly n: number }>(CRUZADAS)
+            .pipe(Effect.mapError(noDisponible));
+          if ((suya !== 0 && nuestra !== 0 && suya !== nuestra) || (ajenas?.n ?? 0) > 0) {
+            return yield* new PaqueteIncompatible({
+              paquete,
+              motivo:
+                "es de otro archivo de páginas, que numera sus filas igual que este. Restaura los " +
+                "paquetes de cada archivo por separado, cada uno en un archivo nuevo " +
+                "(CELDA_INGESTA_ARCHIVO)",
+            });
+          }
           yield* sql
             .withTransaction(
-              Effect.forEach(
-                ["contenidos", "paginas", "lecturas", "paquetes"] as const,
-                (tabla) =>
-                  sql.unsafe(
+              Effect.gen(function* () {
+                // El archivo rehecho es el mismo que el perdido, y sigue su numeración.
+                if (nuestra === 0) yield* sql.unsafe(`PRAGMA application_id = ${suya}`);
+                for (const tabla of ["contenidos", "paginas", "lecturas", "paquetes"] as const) {
+                  yield* sql.unsafe(
                     `INSERT OR IGNORE INTO ${tabla} (${COLUMNAS[tabla]})
                       SELECT ${COLUMNAS[tabla]} FROM paquete.${tabla}`,
-                  ),
-                { discard: true },
-              ),
+                  );
+                }
+              }),
             )
             .pipe(Effect.mapError(noDisponible));
         }),
@@ -671,6 +797,7 @@ const archivoSobre = (fichero: string, tamanoDePaquete: number, sql: SqlClient.S
         tamanoDePaquete,
         resumen,
         empaquetar,
+        reponer,
         restaurar,
         fichasDePaginas,
         recorrerFichas,
@@ -691,6 +818,7 @@ const sinArchivo = (fichero: string, tamanoDePaquete: number, motivo: string) =>
       tamanoDePaquete,
       resumen: fallo,
       empaquetar: () => fallo,
+      reponer: () => fallo,
       restaurar: () => fallo,
       fichasDePaginas: () => fallo,
       recorrerFichas: () => fallo,
@@ -813,18 +941,19 @@ export interface CopiaDelArchivo {
 }
 
 /**
- * Sube a R2 los paquetes de `carpeta` que aún no están allí, del más viejo al más nuevo. Así una
+ * Sube a R2 los paquetes que aún no están allí, del más viejo al más nuevo. Son los de `carpeta`, y
+ * antes repone en ella los que el archivo sacó y no están en ninguno de los dos sitios. Así una
  * subida que falla se repite sola la noche siguiente, con los paquetes de esa noche. Se para en el
  * primero que no sube tras los reintentos de cada petición (`PLAZOS_DE_R2`), porque si R2 o la
  * conexión no responden, insistir con los demás solo alargaría la noche. Los que ya han subido no
  * se vuelven a subir.
  *
- * Un paquete de más del doble de `tamano` es de antes de partirlos, y se parte primero
+ * Un paquete de más del doble de `tamanoDePaquete` es de antes de partirlos, y se parte primero
  * (`trocearPaquete`) para subir sus partes. Si no se puede partir, lo dice el diario y no se sube.
  */
 const subirPaquetes = Effect.fn("Archivo.subirPaquetes")(function* (
   carpeta: string,
-  tamano: number,
+  { reponer, tamanoDePaquete: tamano }: ArchivoNocturno["Service"],
 ) {
   const almacen = yield* Effect.serviceOption(AlmacenDelArchivo);
   if (Option.isNone(almacen)) {
@@ -836,12 +965,29 @@ const subirPaquetes = Effect.fn("Archivo.subirPaquetes")(function* (
   const subidos: Array<string> = [];
   return yield* Effect.gen(function* () {
     const enR2 = new Set(yield* almacen.value.listar);
-    const faltan = Effect.gen(function* () {
-      if (!(yield* fs.exists(carpeta))) return [];
-      return (yield* fs.readDirectory(carpeta))
-        .filter((nombre) => PAQUETE.test(nombre) && !enR2.has(nombre))
-        .toSorted();
-    });
+    const losDe = (donde: string) =>
+      Effect.gen(function* () {
+        return (yield* fs.exists(donde)) ? yield* fs.readDirectory(donde) : [];
+      });
+    const faltan = Effect.map(losDe(carpeta), (nombres) =>
+      nombres.filter((nombre) => PAQUETE.test(nombre) && !enR2.has(nombre)).toSorted(),
+    );
+    // Uno partido está si está su entero: si falta, sus partes pueden haberse perdido con él. Al
+    // partirlo otra vez salen las mismas, y solo suben las que R2 no tiene.
+    const enteros = yield* losDe(path.join(carpeta, ENTEROS));
+    yield* reponer(carpeta, [...enR2, ...(yield* losDe(carpeta)), ...enteros]).pipe(
+      Effect.tap((repuestos) =>
+        repuestos.length === 0
+          ? Effect.void
+          : Effect.logWarning(
+              `Archivo de páginas: ${repuestos.join(", ")} no estaba ni en ${carpeta} ni en R2, y ` +
+                "se ha vuelto a sacar",
+            ),
+      ),
+      Effect.catch((fallo) =>
+        Effect.logWarning(`No se han podido reponer los paquetes que faltan: ${fallo.motivo}`),
+      ),
+    );
     const esGrande = (ruta: string) =>
       Effect.map(fs.stat(ruta), (info) => Number(info.size) > 2 * tamano);
     for (const nombre of yield* faltan) {
@@ -909,7 +1055,7 @@ export const copiarArchivo = Effect.fn("Archivo.copiar")(function* (carpeta: str
       ),
     ),
   );
-  const enR2 = yield* subirPaquetes(carpeta, archivo.value.tamanoDePaquete);
+  const enR2 = yield* subirPaquetes(carpeta, archivo.value);
   if (enR2.tipo !== "sin-subir" && enR2.paquetes.length > 0) {
     yield* Effect.logInfo(`Archivo de páginas en R2: ${enR2.paquetes.join(", ")}`);
   }
@@ -925,7 +1071,8 @@ export const copiarArchivo = Effect.fn("Archivo.copiar")(function* (carpeta: str
 
 /**
  * Rehace el archivo con los paquetes de `carpeta`, en el orden de sus nombres. Un paquete que ya
- * estaba, entero o en parte, no duplica nada. Devuelve los paquetes leídos.
+ * estaba, entero o en parte, no duplica nada. Se para en el primero que es de otro archivo. Devuelve
+ * los paquetes leídos.
  */
 export const restaurarArchivo = Effect.fn("Archivo.restaurarDesde")(function* (carpeta: string) {
   const fs = yield* FileSystem.FileSystem;
