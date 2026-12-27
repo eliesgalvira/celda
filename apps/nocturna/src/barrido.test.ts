@@ -467,6 +467,57 @@ describe("barrido por zonas (base SQLite, registro oficial grabado)", () => {
         const todas = yield* observadas(entorno);
         assert.strictEqual(todas.size, 40);
         assert.isTrue([...todas.values()].every((o) => o.ausencias === 0 && !o.retirada));
+
+        // Si es de verdad, basta con subir el límite al 100 % una vez: la ronda siguiente ya las
+        // daba por ausentes y las retira.
+        yield* TestClock.adjust(DIA);
+        const subido = yield* unaNoche(entorno, registro(vacia), {
+          proceso: {
+            ...CATALUNA_CADA_NOCHE,
+            zonas: [A],
+            cambioMasivo: { fraccion: 1, minimo: 0 },
+          },
+        });
+        assert.strictEqual(subido.ejecuciones[0]?.estado, "completada");
+        yield* TestClock.adjust(DIA);
+        yield* noche(entorno, registro(vacia), [A]);
+        assert.isTrue([...(yield* observadas(entorno)).values()].every((o) => o.retirada));
+      }),
+    ),
+  );
+
+  it.effect("un cambio masivo al cerrar una zona no deja cerrada ninguna de las otras", () =>
+    conEntorno((entorno) =>
+      Effect.gen(function* () {
+        // La muestra, repartida en cuatro cuadros: uno de A y tres de C.
+        const C: ZonaDeBarrido = {
+          nombre: "c",
+          titulo: "C",
+          comunidades: ["09"],
+          cuadros: ["1,41", "0,41", "-1,41"],
+        };
+        const { listado, ...resto } = yield* muestraCampusNord;
+        const repartidos = listado.registros.map((r, i) => ({
+          ...r,
+          posicion: { ...r.posicion, longitud: r.posicion.longitud - (i % 4) },
+        }));
+        const con = (registros: typeof repartidos) =>
+          registro({ ...resto, listado: { ...listado, registros } });
+        yield* TestClock.setTime(NOCHE);
+        yield* noche(entorno, con(repartidos), [A, C]);
+        // Faltan cuatro estaciones de cada cuadro, que caben en el límite de cada uno y en el de A.
+        // Las doce de C juntas, no.
+        yield* TestClock.adjust(DIA);
+        const parada = yield* unaNoche(entorno, con(repartidos.slice(16)), {
+          proceso: {
+            ...CATALUNA_CADA_NOCHE,
+            zonas: [A, C],
+            cambioMasivo: { fraccion: 0.2, minimo: 5 },
+          },
+        });
+        assert.include(parada.ejecuciones[0]?.detenida ?? "", "zona");
+        assert.strictEqual(parada.publicacion.tipo, "detenida");
+        assert.isTrue([...(yield* observadas(entorno)).values()].every((o) => o.ausencias === 0));
       }),
     ),
   );

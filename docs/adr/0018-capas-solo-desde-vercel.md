@@ -31,7 +31,7 @@ Hay un límite que condiciona cómo llegan los ficheros a Vercel: una subida por
 **El build.** `vercel.sh` exige las cuatro variables de R2 del proyecto (`CELDA_R2_CUENTA`, `CELDA_R2_CUBO`, `CELDA_R2_ID_CLAVE` y `CELDA_R2_SECRETO`, de una clave de solo lectura), construye la web sin las credenciales ni `VITE_CAPAS_ORIGEN` y lanza `celda-nocturna capas dist/capas`. La orden lee con el `AlmacenDeFicheros` de R2 por la API S3 (`montarCapas` en `packages/publicacion/src/vercel.ts`, que sustituye a `copiarVigente` y a la lectura por HTTP):
 
 1. lee `vigente.json` una vez, el resumen y el manifiesto de la vigente, y comprueba que el resumen es de esa versión y que el manifiesto lista sus capas;
-2. lista el cubo y toma los manifiestos de las dos versiones anteriores a la vigente (`ANTERIORES_EN_VERCEL`); una posterior a la vigente es otra publicación a medias y no se toca;
+2. lista el cubo y toma los manifiestos de las dos versiones anteriores a la vigente (`ANTERIORES_EN_VERCEL`), y si una se publicó en dos formatos, los dos; una posterior a la vigente es otra publicación a medias y no se toca;
 3. copia una vez cada fichero que listan los tres manifiestos, con su huella comprobada, y reintenta tres veces un fallo del cubo;
 4. escribe los manifiestos, el resumen y, al final, `vigente.json`.
 

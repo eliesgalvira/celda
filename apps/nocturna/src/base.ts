@@ -2,7 +2,7 @@ import { Caja as CajaEsquema, Cuadro, cuadroDe, ZONAS_DE_BARRIDO } from "@celda/
 import { compararTexto } from "@celda/dominio/banda";
 import { type EmplazamientoDeCapa, emplazamientoDeCapa } from "@celda/dominio/capa";
 import { Emplazamiento, type Estado } from "@celda/dominio/emplazamiento";
-import { fichaDe, type HechoDeFicha } from "@celda/dominio/ficha";
+import { type CorreccionDeFicha, fichaDe, type HechoDeFicha } from "@celda/dominio/ficha";
 import {
   clavesQueDesaparecen,
   conClavesEstables,
@@ -10,7 +10,11 @@ import {
   procedenciasDe,
 } from "@celda/dominio/claveEstable";
 import { fusionar } from "@celda/dominio/fusion";
-import { AceptadaParaPublicar, correccionesDeFicha } from "@celda/dominio/moderacion";
+import {
+  AceptadaParaPublicar,
+  contradiceAlRegistro,
+  correccionesDeFicha,
+} from "@celda/dominio/moderacion";
 import { Fuente, type Observacion } from "@celda/dominio/observacion";
 import {
   type BarridoAbierto,
@@ -142,6 +146,11 @@ export interface OpcionesBase {
  * La versión 11 no cambia ninguna tabla: corrige el historial que dejó comparar las filas de la
  * ficha en el orden de la página, que el registro cambia de una petición a otra
  * (`corregirOrdenDeFilas`, ADR 0027). Lee las páginas del archivo, si está.
+ *
+ * La versión 12 trae `retiradas`: la fecha de cada fusión que ha retirado algún emplazamiento, que
+ * cuenta para la versión de los datos. La escribe la fusión en su transacción. Antes se sacaba de
+ * los cambios de las ejecuciones completadas, y una ejecución cortada después de fusionar dejaba lo
+ * retirado en el mapa.
  */
 /**
  * La parte entera por abajo de una coordenada de la observación, en SQL: `CAST` redondea hacia
@@ -331,6 +340,11 @@ export const ESQUEMA: ReadonlyArray<ReadonlyArray<string>> = [
   ],
   // La versión 11 se hace con código (`VERSION_DEL_ORDEN`).
   [],
+  [
+    `CREATE TABLE retiradas (fecha INTEGER PRIMARY KEY)`,
+    `INSERT OR IGNORE INTO retiradas (fecha) SELECT inicio FROM ejecuciones
+      WHERE estado = 'completada' AND json_extract(cambios, '$.emplazamientos.retirados') > 0`,
+  ],
 ];
 
 /** La versión del esquema que corrige el historial del orden de las filas de la ficha. */
@@ -423,8 +437,22 @@ const correccionesDeFilas = (filas: ReadonlyArray<typeof FilaAceptada.Type>) =>
     })),
   );
 
-/** Un emplazamiento que la comunidad corrige deja de estar verificado (CONTEXT.md, «Estado»). */
-const corregido = (estado: Estado): Estado => (estado === "verificado" ? "corregido" : estado);
+/**
+ * Lo que las correcciones aceptadas de un emplazamiento cambian hoy en él: las que contradicen al
+ * registro, y el estado que le dejan (CONTEXT.md, «Estado»). Si el registro acaba diciendo lo mismo
+ * que una, ya no hay nada que corregir y no sale; si vuelve a lo de antes, sale otra vez.
+ */
+const loQueCorrigen = (
+  emplazamiento: Emplazamiento,
+  aceptadas: ReadonlyArray<CorreccionDeFicha> = [],
+) => {
+  const correcciones = aceptadas.filter((c) => contradiceAlRegistro(c.cambio, emplazamiento));
+  const estado: Estado =
+    correcciones.length > 0 && emplazamiento.estado === "verificado"
+      ? "corregido"
+      : emplazamiento.estado;
+  return { correcciones, estado };
+};
 
 const FilaEmplazamiento = Schema.Struct({
   clave: Schema.String,
@@ -452,6 +480,7 @@ export type EjecucionGuardada = typeof EjecucionGuardada.Type;
 const FilaBarrido = Schema.Struct({
   id: Schema.Int,
   fuente: Fuente,
+  zona: Schema.String,
   inicio: Schema.Finite,
   cuadros: Schema.fromJsonString(Schema.Array(Cuadro)),
 });
@@ -778,15 +807,14 @@ export const baseNocturna = (opciones: OpcionesBase) =>
       });
 
       const versionDeLosDatos = Effect.gen(function* () {
-        // Un emplazamiento retirado se borra y no deja versión: cuenta la fecha de la ejecución
-        // que lo retiró. Si no, una noche que solo retirase emplazamientos daría el mismo nombre
-        // de capa con otro contenido.
+        // Un emplazamiento retirado se borra y no deja versión: cuenta la fecha de la fusión que lo
+        // retiró. Si no, una noche que solo retirase emplazamientos daría el mismo nombre de capa
+        // con otro contenido.
         const [cambiado] = yield* decodificar(Maximo)(
           yield* sql`SELECT max(version) AS v FROM emplazamientos`,
         );
         const [retirado] = yield* decodificar(Maximo)(
-          yield* sql`SELECT max(inicio) AS v FROM ejecuciones WHERE estado = 'completada'
-            AND json_extract(cambios, '$.emplazamientos.retirados') > 0`,
+          yield* sql`SELECT max(fecha) AS v FROM retiradas`,
         );
         // Lo aceptado en la moderación cambia la ficha de su emplazamiento, si está: cuenta la
         // fecha de la ejecución que lo trajo.
@@ -798,6 +826,28 @@ export const baseNocturna = (opciones: OpcionesBase) =>
           (v) => v !== null,
         );
         return fechas.length === 0 ? null : Math.max(...fechas);
+      });
+
+      /**
+       * Un barrido en curso y las observaciones vigentes de sus cuadros que no se han visto desde que
+       * empezó, o `undefined` si ya no está en curso.
+       */
+      const ausentesDe = Effect.fn("BaseNocturna.ausentesDe")(function* (barrido: string) {
+        const [fila] = yield* decodificar(FilaBarrido)(
+          yield* sql`SELECT id, fuente, zona, inicio, cuadros FROM barridos
+              WHERE id = ${Number(barrido)} AND estado = 'en curso'`,
+        );
+        if (fila === undefined) return undefined;
+        const ausentes =
+          fila.cuadros.length === 0
+            ? []
+            : yield* decodificar(FilaObservacion)(
+                yield* sql`SELECT id, datos, vista_en FROM observaciones
+                    WHERE fuente = ${fila.fuente} AND retirada_en IS NULL
+                      AND cuadro IN ${sql.in(fila.cuadros)}
+                      AND (vista_en IS NULL OR vista_en < ${fila.inicio})`,
+              );
+        return { fila, ausentes };
       });
 
       const base = BaseDeBarrido.of({
@@ -858,7 +908,7 @@ export const baseNocturna = (opciones: OpcionesBase) =>
                   WHERE fuente = ${fuente} AND zona = ${zona.nombre} AND estado = 'en curso'
                     AND inicio < ${desde}`;
               const [aMedias] = yield* decodificar(FilaBarrido)(
-                yield* sql`SELECT id, fuente, inicio, cuadros FROM barridos
+                yield* sql`SELECT id, fuente, zona, inicio, cuadros FROM barridos
                     WHERE fuente = ${fuente} AND zona = ${zona.nombre} AND estado = 'en curso'
                     ORDER BY id DESC LIMIT 1`,
               );
@@ -875,7 +925,13 @@ export const baseNocturna = (opciones: OpcionesBase) =>
                       ejecucion: Number(ejecucion),
                       error: null,
                     })} RETURNING id`;
-                barrido = { id: fila?.id ?? 0, fuente, inicio: fecha, cuadros: zona.cuadros };
+                barrido = {
+                  id: fila?.id ?? 0,
+                  fuente,
+                  zona: zona.nombre,
+                  inicio: fecha,
+                  cuadros: zona.cuadros,
+                };
               } else {
                 yield* sql`UPDATE barridos SET ejecucion = ${Number(ejecucion)}
                     WHERE id = ${aMedias.id}`;
@@ -905,7 +961,8 @@ export const baseNocturna = (opciones: OpcionesBase) =>
         vigentesEn: Effect.fn("BaseNocturna.vigentesEn")(function* (fuente, cuadro) {
           const [fila] = yield* decodificar(Cuenta)(
             yield* sql`SELECT count(*) AS n FROM observaciones
-                WHERE fuente = ${fuente} AND cuadro = ${cuadro} AND retirada_en IS NULL`,
+                WHERE fuente = ${fuente} AND cuadro = ${cuadro} AND retirada_en IS NULL
+                  AND json_extract(datos, '$.ausencias') = 0`,
           );
           return fila?.n ?? 0;
         }, Effect.orDie),
@@ -920,7 +977,7 @@ export const baseNocturna = (opciones: OpcionesBase) =>
           return yield* sql.withTransaction(
             Effect.gen(function* () {
               const [fila] = yield* decodificar(FilaBarrido)(
-                yield* sql`SELECT id, fuente, inicio, cuadros FROM barridos
+                yield* sql`SELECT id, fuente, zona, inicio, cuadros FROM barridos
                     WHERE id = ${Number(barrido)}`,
               );
               let creados = 0;
@@ -1023,50 +1080,35 @@ export const baseNocturna = (opciones: OpcionesBase) =>
           );
         }, soloCambioMasivo),
 
-        cerrarBarrido: Effect.fn("BaseNocturna.cerrarBarrido")(function* (
-          barrido,
-          fecha,
-          fin,
-          limite,
-        ) {
+        comprobarCierre: Effect.fn("BaseNocturna.comprobarCierre")(function* (barrido, limite) {
+          const abierto = yield* ausentesDe(barrido);
+          if (abierto === undefined || abierto.fila.cuadros.length === 0) return;
+          const { fila, ausentes } = abierto;
+          const vigentes = yield* sql<{ readonly clave: string }>`SELECT clave FROM observaciones
+              WHERE fuente = ${fila.fuente} AND retirada_en IS NULL
+                AND cuadro IN ${sql.in(fila.cuadros)}`;
+          // Solo cuentan las que faltan por primera vez: las que ya faltaban pasaron el límite
+          // la noche que faltaron, o con el límite subido.
+          const masivo = cambioMasivoEn(
+            vigentes.map((v) => v.clave),
+            ausentes.filter((a) => a.datos.ausencias === 0).map((a) => a.datos.clave),
+            limite,
+          );
+          if (masivo !== undefined) {
+            return yield* new CambioMasivo({
+              ...masivo,
+              donde: `zona ${fila.zona}`,
+              desconocidos: 0,
+            });
+          }
+        }, soloCambioMasivo),
+
+        cerrarBarrido: Effect.fn("BaseNocturna.cerrarBarrido")(function* (barrido, fecha, fin) {
           return yield* sql.withTransaction(
             Effect.gen(function* () {
-              const [fila] = yield* decodificar(FilaBarrido)(
-                yield* sql`SELECT id, fuente, inicio, cuadros FROM barridos
-                    WHERE id = ${Number(barrido)} AND estado = 'en curso'`,
-              );
-              if (fila === undefined) return { retirados: 0 };
-              const ausentes =
-                fila.cuadros.length === 0
-                  ? []
-                  : yield* decodificar(FilaObservacion)(
-                      yield* sql`SELECT id, datos, vista_en FROM observaciones
-                          WHERE fuente = ${fila.fuente} AND retirada_en IS NULL
-                            AND cuadro IN ${sql.in(fila.cuadros)}
-                            AND (vista_en IS NULL OR vista_en < ${fila.inicio})`,
-                    );
-              const vigentes =
-                fila.cuadros.length === 0
-                  ? []
-                  : yield* sql<{ readonly clave: string }>`SELECT clave FROM observaciones
-                      WHERE fuente = ${fila.fuente} AND retirada_en IS NULL
-                        AND cuadro IN ${sql.in(fila.cuadros)}`;
-              // Solo cuentan las que faltan por primera vez: las que ya faltaban pasaron el límite
-              // la noche que faltaron, o con el límite subido.
-              const masivo = cambioMasivoEn(
-                vigentes.map((v) => v.clave),
-                ausentes.filter((a) => a.datos.ausencias === 0).map((a) => a.datos.clave),
-                limite,
-              );
-              if (masivo !== undefined) {
-                const [zona] = yield* sql<{ readonly zona: string }>`SELECT zona FROM barridos
-                    WHERE id = ${fila.id}`;
-                return yield* new CambioMasivo({
-                  ...masivo,
-                  donde: `zona ${zona?.zona ?? fila.id}`,
-                  desconocidos: 0,
-                });
-              }
+              const abierto = yield* ausentesDe(barrido);
+              if (abierto === undefined) return { retirados: 0 };
+              const { fila, ausentes } = abierto;
               let retirados = 0;
               for (const { id, datos, vista_en } of ausentes) {
                 const { guardada, retirada, hecho } = trasAusencia(datos, fecha);
@@ -1081,7 +1123,7 @@ export const baseNocturna = (opciones: OpcionesBase) =>
               return { retirados };
             }),
           );
-        }, soloCambioMasivo),
+        }, Effect.orDie),
 
         fallarBarrido: Effect.fn("BaseNocturna.fallarBarrido")(function* (barrido, fin, motivo) {
           yield* sql`UPDATE barridos SET estado = 'fallido', fin = ${fin}, error = ${motivo}
@@ -1229,6 +1271,9 @@ export const baseNocturna = (opciones: OpcionesBase) =>
                 yield* sql`DELETE FROM emplazamientos WHERE clave = ${clave}`;
                 cuentas.retirados++;
               }
+              if (cuentas.retirados > 0) {
+                yield* sql`INSERT OR IGNORE INTO retiradas ${sql.insert({ fecha })}`;
+              }
               for (const emplazamiento of nuevos) {
                 const previo = guardados.get(emplazamiento.clave);
                 const datos = yield* codificarEmplazamiento(emplazamiento);
@@ -1333,14 +1378,17 @@ export const baseNocturna = (opciones: OpcionesBase) =>
           yield* sql`SELECT id, persona, aceptada_en, importada_en, emplazamiento, datos
             FROM aportaciones_aceptadas WHERE emplazamiento = ${clave} AND tipo <> 'propia'`,
         );
-        const correcciones = correccionesDeFilas(aceptadas).get(clave) ?? [];
+        const { correcciones, estado } = loQueCorrigen(
+          fila.datos,
+          correccionesDeFilas(aceptadas).get(clave),
+        );
         if (correcciones.length === 0) return [ficha];
         // Lo aceptado va al lado del registro, que sigue igual (ADR 0020), y la ficha cambia con la
         // noche que lo trajo.
         return [
           {
             ...ficha,
-            estado: corregido(ficha.estado),
+            estado,
             correcciones,
             version: Math.max(ficha.version, ...aceptadas.map((a) => a.importada_en)),
           },
@@ -1358,14 +1406,12 @@ export const baseNocturna = (opciones: OpcionesBase) =>
         ),
         // Por páginas, y cada una pasa a lo que guarda la capa antes de leer la siguiente.
         emplazamientos: Effect.gen(function* () {
-          const corregidos = new Set(
-            correccionesDeFilas(
-              yield* decodificar(FilaAceptada)(
-                yield* sql`SELECT id, persona, aceptada_en, importada_en, emplazamiento, datos
-                  FROM aportaciones_aceptadas
-                  WHERE emplazamiento IS NOT NULL AND tipo <> 'propia'`,
-              ),
-            ).keys(),
+          const aceptadas = correccionesDeFilas(
+            yield* decodificar(FilaAceptada)(
+              yield* sql`SELECT id, persona, aceptada_en, importada_en, emplazamiento, datos
+                FROM aportaciones_aceptadas
+                WHERE emplazamiento IS NOT NULL AND tipo <> 'propia'`,
+            ),
           );
           const deCapa: Array<EmplazamientoDeCapa> = [];
           for (let desde = ""; ;) {
@@ -1374,10 +1420,8 @@ export const baseNocturna = (opciones: OpcionesBase) =>
                   WHERE clave > ${desde} ORDER BY clave LIMIT ${PAGINA}`,
             );
             for (const fila of pagina) {
-              const datos = corregidos.has(fila.clave)
-                ? { ...fila.datos, estado: corregido(fila.datos.estado) }
-                : fila.datos;
-              deCapa.push(emplazamientoDeCapa(datos, datos.estaciones));
+              const { estado } = loQueCorrigen(fila.datos, aceptadas.get(fila.clave));
+              deCapa.push(emplazamientoDeCapa({ ...fila.datos, estado }, fila.datos.estaciones));
             }
             const ultima = pagina.at(-1);
             if (ultima === undefined) break;

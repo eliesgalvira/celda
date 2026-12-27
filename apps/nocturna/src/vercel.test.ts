@@ -4,7 +4,7 @@ import { ficheroDeBaremo, leerBaremo } from "@celda/dominio/baremo";
 import { decodificarVigente, FICHERO_VIGENTE } from "@celda/dominio/capa";
 import {
   decodificarManifiesto,
-  ficheroDeManifiesto,
+  selloDeManifiesto,
   leerCapaDeProvincia,
   leerLoteDeProvincia,
   leerResumen,
@@ -112,17 +112,20 @@ const selloVigente = (almacen: ReadonlyMap<string, string>): string => {
   return selloDeVersion(vigente.success.version);
 };
 
+/** El manifiesto de una versión publicada una sola vez en un almacén. */
+const manifiestoDe = (almacen: ReadonlyMap<string, string>, sello: string): string =>
+  [...almacen.keys()].find((f) => selloDeManifiesto(f) === sello) ?? "";
+
 /** Los ficheros que lista el manifiesto de una versión de un almacén. */
 const listadosEn = (almacen: ReadonlyMap<string, string>, sello: string) => {
-  const manifiesto = ficheroDeManifiesto(sello);
-  const listados = decodificarManifiesto(almacen.get(manifiesto) ?? "");
-  if (Result.isFailure(listados)) return assert.fail(`${manifiesto} no se entiende`);
+  const listados = decodificarManifiesto(almacen.get(manifiestoDe(almacen, sello)) ?? "");
+  if (Result.isFailure(listados)) return assert.fail(`el manifiesto de ${sello} no se entiende`);
   return listados.success.ficheros;
 };
 
 /** Los sellos de los manifiestos de un almacén, del más viejo al más reciente. */
 const sellosDe = (almacen: ReadonlyMap<string, string>) =>
-  [...almacen.keys()].flatMap((f) => /^ficheros@(.+)\.json$/u.exec(f)?.[1] ?? []).toSorted();
+  [...almacen.keys()].flatMap((f) => selloDeManifiesto(f) ?? []).toSorted();
 
 /**
  * Lo que pediría una pestaña abierta con un resumen: la capa de cada provincia que lista, los
@@ -180,7 +183,7 @@ describe("las capas en Vercel", () => {
           const esperados = new Set([
             FICHERO_VIGENTE,
             ...(almacen.get(FICHERO_VIGENTE)?.match(/resumen@[^"]+/u) ?? []),
-            ...montadas.flatMap((s) => [ficheroDeManifiesto(s), ...listadosEn(almacen, s)]),
+            ...montadas.flatMap((s) => [manifiestoDe(almacen, s), ...listadosEn(almacen, s)]),
             baremo,
           ]);
           assert.deepStrictEqual([...montado.keys()].toSorted(), [...esperados].toSorted());
@@ -393,7 +396,7 @@ describe("las capas en Vercel", () => {
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
           const path = yield* Path.Path;
-          const medias = ficheroDeManifiesto("2099-01-01T00:00:00Z");
+          const medias = "ficheros@2099-01-01T00:00:00Z.json";
           const manifiesto = yield* codificarManifiesto({
             version: "sitios@2099-01-01T00:00:00Z",
             ficheros: ["fichas/08/x.json"],
@@ -434,7 +437,8 @@ describe("las capas en Vercel", () => {
               "archivo/archivo-2026-09-26T02-15-00.000Z.sqlite",
             ],
           });
-          yield* fs.writeFileString(path.join(almacen, ficheroDeManifiesto(sello)), manifiesto);
+          yield* fs.remove(path.join(almacen, manifiestoDe(publicadas, sello)));
+          yield* fs.writeFileString(path.join(almacen, `ficheros@${sello}.json`), manifiesto);
           const otro = path.join(path.dirname(destino), "otras-capas");
           const fallo = yield* Effect.flip(montar(almacen, otro));
           assert.strictEqual(

@@ -128,17 +128,18 @@ describe("orden de la cola de fichas", () => {
     assert.deepStrictEqual(nombres(orden), ["nueva", "vieja"]);
   });
 
-  it("una ficha que espera tras fallar se queda fuera hasta que pasa su espera", () => {
+  it("una ficha que espera tras fallar se queda fuera hasta que pasa su espera, y va al final", () => {
     const cola = [
       ficha("espera", BARCELONA, { fallos: 1, esperaHasta: AHORA + DIA }),
       ficha("ya-puede", BARCELONA, { fallos: 2, esperaHasta: AHORA - 1 }),
       ficha("normal", MADRID),
     ];
-    assert.deepStrictEqual(nombres(ordenarFichas(cola, AHORA)), ["ya-puede", "normal"]);
+    assert.deepStrictEqual(nombres(ordenarFichas(cola, AHORA)), ["normal", "ya-puede"]);
+    // Entre las que fallaron, primero la que menos veces: ninguna se queda sin probar otra vez.
     assert.deepStrictEqual(nombres(ordenarFichas(cola, AHORA + DIA + 1)), [
+      "normal",
       "espera",
       "ya-puede",
-      "normal",
     ]);
   });
 
@@ -568,8 +569,9 @@ describe("lectura de fichas en la ventana (fichas grabadas y reloj de prueba)", 
         // Cada una espera día y medio desde que falló.
         const [primero] = apuntado.fallos;
         assert.isDefined(primero);
-        assert.isAtLeast(primero[1].esperaHasta, Duration.toMillis(RECIENTE));
-        assert.isBelow(primero[1].esperaHasta, Duration.toMillis(RECIENTE) + 60_000);
+        const espera = primero[1].esperaHasta ?? 0;
+        assert.isAtLeast(espera, Duration.toMillis(RECIENTE));
+        assert.isBelow(espera, Duration.toMillis(RECIENTE) + 60_000);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
@@ -599,7 +601,7 @@ describe("lectura de fichas en la ventana (fichas grabadas y reloj de prueba)", 
         for (const [, fallo] of apuntado.fallos) {
           assert.isUndefined(fallo.sinFichaEnRegistro);
           assert.strictEqual(fallo.fallos, 1);
-          assert.isAtLeast(fallo.esperaHasta, Duration.toMillis(RECIENTE));
+          assert.isAtLeast(fallo.esperaHasta ?? 0, Duration.toMillis(RECIENTE));
         }
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -664,16 +666,23 @@ describe("lectura de fichas en la ventana (fichas grabadas y reloj de prueba)", 
       // Tres fichas, cada una con su petición y sus tres reintentos.
       assert.strictEqual(peticiones.length, 3 * (1 + OPCIONES.reintentos));
       assert.strictEqual(hechas.parada, "3 fallos seguidos");
-      assert.deepStrictEqual(apuntado.fallos, []);
-      // Cada una deja su línea en el diario, aunque no apunte espera.
+      // Cada una apunta su fallo sin espera y deja su línea en el diario.
+      assert.deepStrictEqual(
+        apuntado.fallos.map(([, fallo]) => [fallo.fallos, fallo.esperaHasta]),
+        [
+          [1, null],
+          [1, null],
+          [1, null],
+        ],
+      );
       assert.lengthOf(avisos, 3);
       assert.match(
         avisos[0] ?? "",
-        /^Ficha fallida, intento 1: .* - 800000 \(https:.*\): FuenteNoDisponible: .*; no espera: vuelve a la cola en la ejecución siguiente$/u,
+        /^Ficha fallida, intento 1: .* - 800000 \(https:.*\): FuenteNoDisponible: .*; no espera: vuelve al final de la cola en la ejecución siguiente$/u,
       );
       assert.deepStrictEqual(
         hechas.fallidas.map((f) => f.esperaHasta),
-        [undefined, undefined, undefined],
+        [null, null, null],
       );
     }),
   );

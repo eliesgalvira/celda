@@ -5,7 +5,8 @@ import type { EstacionBase } from "@celda/dominio/emplazamiento";
 import type { Ficha } from "@celda/dominio/ficha";
 import { fusionar } from "@celda/dominio/fusion";
 import {
-  ficheroDeManifiesto,
+  selloDeManifiesto,
+  selloDeVersion,
   leerCapaDeProvincia,
   leerLoteDeProvincia,
   leerResumen,
@@ -14,6 +15,7 @@ import { BaseDeBarrido } from "@celda/ingesta/barrido";
 import {
   ExtractorPorCajas,
   FuenteBloqueada,
+  FuenteNoDisponible,
   type Registro,
   RespuestaInesperada,
 } from "@celda/ingesta/extractor";
@@ -102,7 +104,7 @@ const conFichasApuntadas = (
     readonly falla?: (
       registro: Registro,
       vez: number,
-    ) => FuenteBloqueada | RespuestaInesperada | undefined;
+    ) => FuenteBloqueada | FuenteNoDisponible | RespuestaInesperada | undefined;
   } = {},
 ) =>
   Layer.effect(
@@ -256,7 +258,10 @@ describe("fichas en cada ronda (base SQLite y registro grabado)", () => {
           assert.strictEqual(escritos.filter((f) => f === FICHERO_VIGENTE).length, 2);
           assert.strictEqual(sabado.publicacion.tipo, "publicada");
           if (sabado.publicacion.tipo === "publicada") {
-            assert.strictEqual(ficheroDeManifiesto(sabado.publicacion.version), manifiestos.at(-1));
+            assert.strictEqual(
+              selloDeManifiesto(manifiestos.at(-1) ?? ""),
+              selloDeVersion(sabado.publicacion.version),
+            );
           }
 
           // El domingo no barre: Cataluña ya tiene su barrido de la ronda. Lee las que quedan, y
@@ -403,16 +408,47 @@ describe("fichas en cada ronda (base SQLite y registro grabado)", () => {
           assert.deepStrictEqual(yield* Ref.get(pedidas), []);
           assert.deepStrictEqual(domingo.ejecuciones[0]?.porLeer, { zonas: [], fichas: 0 });
 
-          // La ronda de diciembre la pide la primera, porque nunca se ha leído, y al leerla se
-          // borran sus fallos.
+          // La ronda de diciembre la pide la última, porque falló, y al leerla se borran sus fallos.
           yield* TestClock.setTime(DICIEMBRE);
           yield* unaNoche(entorno, conFichasApuntadas(grabada, pedidas), enRonda());
-          assert.strictEqual((yield* Ref.get(pedidas))[0], primera.clave);
+          assert.strictEqual((yield* Ref.get(pedidas)).at(-1), primera.clave);
           const trasLeerla = yield* leidasEn(entorno);
           assert.strictEqual(trasLeerla.leidas.length, 40);
           assert.deepStrictEqual(trasLeerla.fallidas, []);
         }),
       ),
+  );
+
+  it.effect("tres fichas que fallan todos los meses no dejan sin leer las demás", () =>
+    conEntorno((entorno) =>
+      Effect.gen(function* () {
+        const grabada = yield* muestraCampusNord;
+        const rotas = new Set(grabada.listado.registros.slice(0, 3).map((r) => r.clave));
+        const pedidas = yield* Ref.make<ReadonlyArray<string>>([]);
+        const conRotas = conFichasApuntadas(grabada, pedidas, {
+          falla: (registro) =>
+            rotas.has(registro.clave)
+              ? new FuenteNoDisponible({ url: registro.url, motivo: "HTTP 500" })
+              : undefined,
+        });
+        // En noviembre van las primeras, y tres fallos seguidos paran las fichas. Desde la
+        // ejecución siguiente van las últimas.
+        yield* TestClock.setTime(SABADO);
+        yield* unaNoche(entorno, conRotas, enRonda());
+        assert.lengthOf((yield* leidasEn(entorno)).leidas, 0);
+        yield* TestClock.setTime(DOMINGO);
+        yield* unaNoche(entorno, conRotas, enRonda());
+        assert.lengthOf((yield* leidasEn(entorno)).leidas, 37);
+        for (const mes of [DICIEMBRE, ENERO]) {
+          yield* Ref.set(pedidas, []);
+          yield* TestClock.setTime(mes);
+          yield* unaNoche(entorno, conRotas, enRonda());
+          const orden = yield* Ref.get(pedidas);
+          assert.lengthOf(orden, 40);
+          assert.deepStrictEqual(new Set(orden.slice(-3)), rotas);
+        }
+      }),
+    ),
   );
 
   it.effect(

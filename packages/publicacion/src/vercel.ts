@@ -1,9 +1,9 @@
 import { decodificarVigente, FICHERO_VIGENTE } from "@celda/dominio/capa";
 import {
   decodificarManifiesto,
-  ficheroDeManifiesto,
   LARGO_HUELLA,
   leerResumen,
+  selloDeManifiesto,
   selloDeVersion,
 } from "@celda/dominio/provincias";
 import * as Duration from "effect/Duration";
@@ -37,7 +37,8 @@ export class CapasIncompletas extends Schema.TaggedError<CapasIncompletas>()("Ca
 /**
  * Versiones anteriores a la vigente que monta el build. Una pestaña abierta con el `vigente.json`
  * de cualquiera de ellas sigue leyendo sus provincias y sus lotes sin 404. Una que lleva abierta
- * más publicaciones lee la vigente y lo dice (ADR 0004).
+ * más publicaciones lee la vigente y lo dice (ADR 0004). De una versión publicada en dos formatos,
+ * también la vigente, se montan los dos.
  */
 export const ANTERIORES_EN_VERCEL = 2;
 
@@ -51,15 +52,11 @@ const bytesDe = (texto: string): number => new TextEncoder().encode(texto).lengt
 
 /**
  * La huella del nombre de un fichero nombrado por su contenido: `provincias/08/<huella>.json`,
- * `fichas/08/<huella>.json`, `claves/<huella>.json`, `puntos/<huella>.json` o
- * `resumen@<fecha>.<huella>.json`.
+ * `fichas/08/<huella>.json`, `claves/<huella>.json`, `puntos/<huella>.json`,
+ * `resumen@<fecha>.<huella>.json` o `ficheros@<fecha>.<huella>.json`.
  */
 const huellaDelNombre = (fichero: string): string | undefined =>
   new RegExp(`[/.]([0-9a-f]{${LARGO_HUELLA}})\\.json$`, "u").exec(fichero)?.[1];
-
-/** El sello de un manifiesto, `2026-09-26T02:15:03Z` en `ficheros@2026-09-26T02:15:03Z.json`. */
-const selloDelManifiesto = (fichero: string): string | undefined =>
-  /^ficheros@(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)\.json$/u.exec(fichero)?.[1];
 
 type Origen = AlmacenDeFicheros["Service"];
 
@@ -89,10 +86,10 @@ const leerEntero = (origen: Origen, fichero: string) =>
     return contenido.value;
   });
 
-/** Lee el manifiesto de una versión y comprueba que es suyo. */
-const leerManifiesto = (origen: Origen, sello: string) =>
+/** Lee un manifiesto y comprueba que es de la versión de su nombre. */
+const leerManifiesto = (origen: Origen, fichero: string) =>
   Effect.gen(function* () {
-    const fichero = ficheroDeManifiesto(sello);
+    const sello = selloDeManifiesto(fichero) ?? "";
     const contenido = yield* leerEntero(origen, fichero);
     const listados = decodificarManifiesto(contenido);
     if (Result.isFailure(listados) || selloDeVersion(listados.success.version) !== sello) {
@@ -108,24 +105,23 @@ const leerManifiesto = (origen: Origen, sello: string) =>
   });
 
 /**
- * El manifiesto de una versión anterior, o `undefined` si es de otro formato: la web de este build
+ * El manifiesto de una publicación anterior, o `undefined` si es de otro formato: la web de este build
  * no lee sus ficheros, así que no se monta. Pasa las noches de después de subir el formato.
  */
-const manifiestoAnterior = (origen: Origen, sello: string) =>
+const manifiestoAnterior = (origen: Origen, fichero: string) =>
   Effect.gen(function* () {
-    const fichero = ficheroDeManifiesto(sello);
     const contenido = yield* leerEntero(origen, fichero);
     if (Result.isFailure(decodificarManifiesto(contenido))) {
       yield* Effect.logInfo(`${fichero} es de otro formato: no se monta`);
       return undefined;
     }
-    return yield* leerManifiesto(origen, sello);
+    return yield* leerManifiesto(origen, fichero);
   });
 
 /** El manifiesto de una versión que monta el build, tal como está en el origen. */
 export interface ManifiestoMontado {
   readonly sello: string;
-  /** `ficheros@<sello>.json`. */
+  /** `ficheros@<sello>.<huella>.json`. */
   readonly fichero: string;
   readonly contenido: string;
   /** Las capas y los lotes que lista. */
@@ -154,10 +150,11 @@ export interface PlanDeCapas {
  *
  * 1. Lee `vigente.json` una vez. Todo lo demás es de esa versión, aunque mientras tanto se publique
  *    otra.
- * 2. Lee el resumen y el manifiesto de la vigente, y comprueba que el resumen es de esa versión y
- *    que la capa de cada provincia y los puntos de toda España están en el manifiesto.
- * 3. Lista el origen y lee los manifiestos de las `ANTERIORES_EN_VERCEL` versiones anteriores a la
- *    vigente, las más recientes. Una posterior a la vigente es otra publicación a medias y no se
+ * 2. Lee el resumen de la vigente, comprueba que es de esa versión, lista el origen y busca, entre
+ *    los manifiestos de la versión, el que lista la capa de cada provincia, el índice de claves y los
+ *    puntos de toda España de ese resumen. Tiene más de uno si se ha publicado en dos formatos.
+ * 3. Lee los demás manifiestos de la vigente y los de las `ANTERIORES_EN_VERCEL` versiones
+ *    anteriores, las más recientes. Una posterior a la vigente es otra publicación a medias y no se
  *    toca. Una del formato 4 no se monta: la web ya no la lee.
  *
  * La usa también el flujo de despliegue para saber si producción sirve lo que montaría un build
@@ -186,27 +183,37 @@ export const planearCapas = Effect.fn("Vercel.planearCapas")(function* (origen: 
     });
   }
   const sello = selloDeVersion(version);
-  const suyo = yield* leerManifiesto(origen, sello);
-  const enManifiesto = new Set(suyo.ficheros);
-  const sinListar = [
+  const enElOrigen = (yield* origen.listar).toSorted().toReversed();
+  const pide = [
     ...leido.success.provincias.flatMap((p) => (p.fichero === undefined ? [] : [p.fichero])),
+    ...leido.success.claves,
     leido.success.puntos,
-  ].filter((fichero) => !enManifiesto.has(fichero));
-  if (sinListar.length > 0) {
+  ];
+  const suyo = (yield* Effect.forEach(
+    enElOrigen.filter((fichero) => selloDeManifiesto(fichero) === sello),
+    (fichero) => leerManifiesto(origen, fichero),
+    { concurrency: A_LA_VEZ },
+  )).find((manifiesto) => {
+    const listados = new Set(manifiesto.ficheros);
+    return pide.every((fichero) => listados.has(fichero));
+  });
+  if (suyo === undefined) {
     return yield* new CapasIncompletas({
-      motivo: `el manifiesto no lista ${sinListar.join(", ")}`,
+      motivo: `ningún manifiesto de ${version} lista todo lo de ${ficheroResumen}`,
     });
   }
 
-  const candidatas = (yield* origen.listar)
-    .flatMap((fichero) => selloDelManifiesto(fichero) ?? [])
-    .filter((otro) => otro < sello)
-    .toSorted()
-    .toReversed()
-    .slice(0, ANTERIORES_EN_VERCEL);
+  const sellos = new Set(enElOrigen.flatMap((fichero) => selloDeManifiesto(fichero) ?? []));
+  const montadas = new Set([
+    sello,
+    ...[...sellos].filter((otro) => otro < sello).slice(0, ANTERIORES_EN_VERCEL),
+  ]);
   const anteriores = (yield* Effect.forEach(
-    candidatas,
-    (otro) => Effect.map(manifiestoAnterior(origen, otro), (m) => (m === undefined ? [] : [m])),
+    enElOrigen.filter(
+      (fichero) => montadas.has(selloDeManifiesto(fichero) ?? "") && fichero !== suyo.fichero,
+    ),
+    (fichero) =>
+      Effect.map(manifiestoAnterior(origen, fichero), (m) => (m === undefined ? [] : [m])),
     { concurrency: A_LA_VEZ },
   )).flat();
   const manifiestos = [suyo, ...anteriores] as const;

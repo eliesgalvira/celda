@@ -195,6 +195,7 @@ const sembrar = (entorno: Entorno, p: Paginas) =>
             },
           )} WHERE clave = ${clave}`;
         }
+        yield* sql`DROP TABLE retiradas`;
         yield* sql.unsafe("PRAGMA user_version = 10");
       }),
     );

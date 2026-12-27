@@ -1,6 +1,7 @@
 // Cada prueba es su propio punto de entrada y monta sus capas, nuevas en cada una.
 // @effect-diagnostics strictEffectProvide:off
 import type { CorreccionPropuesta, Corroboracion } from "@celda/dominio/aportacion";
+import { distanciaMetros } from "@celda/dominio/area";
 import type {
   AceptadaParaPublicar,
   AportacionEnCola,
@@ -8,6 +9,7 @@ import type {
 } from "@celda/dominio/moderacion";
 import { capaGrabadaPorCajas, muestraCampusNord } from "@celda/ingesta/pruebas/grabado";
 import { LoPublicado, loPublicadoEnCarpeta } from "@celda/moderacion/publicado";
+import { DatosPublicables } from "@celda/publicacion/publicar";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -198,6 +200,50 @@ describe("lo aceptado en la moderación, en la ingesta nocturna", () => {
           assert.strictEqual(comunidad?.ultima?.estado, "completada");
           assert.strictEqual(comunidad?.ultima?.registros, 1);
           assert.strictEqual(comunidad?.ultima?.cambios.observaciones.creados, 1);
+        }),
+      ),
+  );
+
+  it.effect(
+    "una corrección que el registro acaba recogiendo deja de corregir el emplazamiento",
+    () =>
+      conEntorno((entorno) =>
+        Effect.gen(function* () {
+          const grabada = yield* muestraCampusNord;
+          const buzon: Buzon = yield* Ref.make<ReadonlyArray<AportacionEnCola>>([]);
+          const conBuzon = { buzon: buzonDePrueba(buzon, yield* Ref.make(false)) };
+          yield* TestClock.setTime(NOCHE);
+          yield* unaNoche(entorno, capaGrabadaPorCajas("registro-oficial", grabada), conBuzon);
+          const clave = yield* fichaDeCampusNord(entorno);
+          const { posicion } = yield* fichaPublicada(entorno, clave);
+          const vodafone = correccion(clave, {
+            tipo: "compania",
+            compania: "vodafone",
+            esta: false,
+          });
+          yield* Ref.set(buzon, [enBuzon(vodafone, "identidad-a", "aceptada", NOCHE + 1000)]);
+          yield* TestClock.adjust(DIA);
+          yield* unaNoche(entorno, capaGrabadaPorCajas("registro-oficial", grabada), conBuzon);
+          assert.strictEqual((yield* fichaPublicada(entorno, clave)).estado, "corregido");
+
+          // El registro quita a Vodafone de ahí, y a los dos barridos la base la retira.
+          const registros = grabada.listado.registros.filter(
+            (r) => r.compania !== "vodafone" || distanciaMetros(r.posicion, posicion) > 60,
+          );
+          const corregida = { ...grabada, listado: { ...grabada.listado, registros } };
+          for (let ronda = 0; ronda < 2; ronda++) {
+            yield* TestClock.adjust(DIA);
+            yield* unaNoche(entorno, capaGrabadaPorCajas("registro-oficial", corregida), conBuzon);
+          }
+          const ficha = yield* fichaPublicada(entorno, clave);
+          assert.isFalse(ficha.estaciones.some((e) => e.compania === "vodafone"));
+          assert.strictEqual(ficha.estado, "verificado");
+          assert.isUndefined(ficha.correcciones);
+          const deCapa = yield* conBase(
+            entorno.base,
+            Effect.flatMap(DatosPublicables, (datos) => datos.emplazamientos),
+          );
+          assert.isTrue(deCapa.every((e) => e.estado === "verificado"));
         }),
       ),
   );
