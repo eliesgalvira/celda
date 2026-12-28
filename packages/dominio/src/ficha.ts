@@ -5,6 +5,7 @@ import { Coordenada } from "./area.ts";
 import { Banda, compararBandas, compararTexto } from "./banda.ts";
 import { Compania } from "./compania.ts";
 import {
+  bandasPropias,
   Confianza,
   Conflicto,
   type EmplazamientoSinEstaciones,
@@ -223,7 +224,7 @@ export const fichaDe = (
       const deFicha: EstacionDeFicha = {
         compania: estacion.compania,
         codigos: estacion.codigos,
-        bandas: estacion.bandas.toSorted(compararBandas),
+        bandas: bandasPropias(estacion).toSorted(compararBandas),
         bandasSinLeer: estacion.bandasSinLeer === true,
         origenes: observaciones.map(
           ({ fuente, clave, url, fecha, afirma, historial }): OrigenDeFicha => ({

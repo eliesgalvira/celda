@@ -57,8 +57,9 @@ export class FichasPublicadas extends Context.Service<
      */
     readonly precargar: (pedidas: ReadonlyArray<FichaPedida>) => Effect.Effect<void>;
     /**
-     * El baremo de exposición de una provincia en la versión de su capa (ADR 0030), con el que la
-     * ficha compara sus medidas de exposición con las de su zona. Se pide una vez por visita. Es
+     * El baremo de exposición de una provincia (ADR 0030), con el que la ficha compara sus medidas
+     * de exposición con las de su zona. Es el de la versión de su capa o, si una ficha suya ya ha
+     * salido de una más reciente, el de esa. Se pide una vez por versión y visita. Es
      * `None` si el origen no lo tiene o no llega: la ficha enseña entonces las medidas sin
      * compararlas, y la próxima que se abra lo vuelve a pedir si no llegó.
      */
@@ -148,6 +149,9 @@ export const fichasDelOrigen = Layer.effect(
       );
     };
 
+    /** La versión de la que salen las fichas de una provincia cuando la del mapa ya no está. */
+    const versionesVigentes = new Map<string, string>();
+
     /** La ficha en la versión vigente, cuando la del mapa ya no está en el origen. */
     const fichaDeLaVigente = (pedida: FichaPedida, anterior: string) =>
       Effect.gen(function* () {
@@ -167,6 +171,7 @@ export const fichasDelOrigen = Layer.effect(
         const lote = capa.lotes[emplazamiento?.lote ?? -1];
         if (lote === undefined) return Option.none<Ficha>();
         const fichas = yield* loteLeido(pedida.provincia, lote);
+        versionesVigentes.set(pedida.provincia, vigente.version);
         return Option.fromNullishOr(fichas.get(pedida.clave));
       }).pipe(
         Effect.catchTags({
@@ -236,7 +241,8 @@ export const fichasDelOrigen = Layer.effect(
     const baremos = new Map<string, Effect.Effect<Option.Option<Baremo>, FichaNoLeida>>();
     const baremo = Effect.fn("FichasPublicadas.baremo")(
       function* (provincia: string) {
-        const { version } = yield* capas.provincia(provincia);
+        const version =
+          versionesVigentes.get(provincia) ?? (yield* capas.provincia(provincia)).version;
         const fichero = ficheroDeBaremo(version, provincia);
         let carga = baremos.get(fichero);
         if (carga === undefined) {

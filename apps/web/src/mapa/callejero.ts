@@ -16,10 +16,16 @@ export type Callejero = "principal" | "reserva";
  */
 export const PLAZO_DEL_PRINCIPAL_MS = 4000;
 
+/**
+ * Lo más que se espera al resto de las teselas desde la primera. Una que falla o se queda colgada
+ * no avisa, y sin plazo la silueta taparía las que sí han llegado.
+ */
+export const PLAZO_DEL_RESTO_MS = 4000;
+
 export interface Avisos {
   /** Ha llegado la primera tesela del callejero. */
   readonly listo: () => void;
-  /** Han llegado todas las teselas del callejero que se ven: ya se puede enseñar. */
+  /** Ya se puede enseñar: han llegado todas las teselas que se ven, o ha vencido su plazo. */
   readonly completo: () => void;
   readonly fallo: (motivo: MotivoFallo) => void;
   /** El principal no ha llegado y el mapa pasa al de reserva. */
@@ -114,18 +120,23 @@ export const vigilarCallejero = (
   }
   mapa.once("remove", () => cancelarPlazo?.());
 
+  const darPorCompleto = () => {
+    if (completo) return;
+    completo = true;
+    cancelarPlazo?.();
+    cancelarPlazo = undefined;
+    avisos.completo();
+  };
+
   mapa.on("sourcedata", (evento) => {
     if (evento.sourceId !== FUENTE[callejero]) return;
     if (!conCallejero && evento.tile !== undefined) {
       conCallejero = true;
       cancelarPlazo?.();
-      cancelarPlazo = undefined;
+      cancelarPlazo = opciones.esperar(PLAZO_DEL_RESTO_MS, darPorCompleto);
       avisos.listo();
     }
-    if (conCallejero && !completo && evento.isSourceLoaded === true) {
-      completo = true;
-      avisos.completo();
-    }
+    if (conCallejero && evento.isSourceLoaded === true) darPorCompleto();
   });
   mapa.on("error", (evento) => {
     if (conCallejero) return;

@@ -76,6 +76,16 @@ export const EstacionBase = Schema.Struct({
 });
 export type EstacionBase = typeof EstacionBase.Type;
 
+/**
+ * Las bandas de la propia compañía de una estación base. La ficha del registro de un emplazamiento
+ * compartido puede listar también las de otra, y no son de esta estación base.
+ */
+export const bandasPropias = ({
+  compania,
+  bandas,
+}: Pick<EstacionBase, "compania" | "bandas">): ReadonlyArray<Banda> =>
+  bandas.filter((banda) => banda.compania === compania);
+
 /** Sitio físico con antenas, tal como sale de la fusión. */
 export const Emplazamiento = Schema.Struct({
   /** Identificador estable: compañía y código de su estación base de menor clave. */

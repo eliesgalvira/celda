@@ -40,6 +40,9 @@ const ALCANCE_EDIFICIOS_M = 1;
  */
 export const PLAZO_DE_LA_FOTO_MS = 4000;
 
+/** Lo más que se espera, tras el vuelo, a las teselas del edificio antes de buscarlo en lo que hay. */
+export const PLAZO_DEL_EDIFICIO_MS = 4000;
+
 /** Lo que hace el mapa con la foto aérea. En las pruebas, un lienzo que apunta lo que recibe. */
 export interface LienzoDeFoto {
   /**
@@ -50,7 +53,8 @@ export interface LienzoDeFoto {
   readonly ponerFoto: (encendida: boolean) => (() => void) | undefined;
   /**
    * Vuela al emplazamiento, a `desplazamiento` píxeles del centro, y cuando el mapa se queda
-   * quieto con sus teselas, resalta su edificio y llama a `alAcabar` con lo encontrado, o sin nada
+   * quieto con sus teselas, o a los `PLAZO_DEL_EDIFICIO_MS` de parar, resalta su edificio y llama a
+   * `alAcabar` con lo encontrado, o sin nada
    * si el emplazamiento ya no está a la vista (lo ha movido la persona). Devuelve con qué dejar de
    * esperar.
    */
@@ -80,6 +84,7 @@ export interface MapaParaFoto extends MapaConFoto {
     readonly zoom: number;
     readonly offset: [number, number];
   }) => void;
+  readonly stop: () => void;
   readonly on: (
     evento: "movestart" | "moveend" | "idle",
     escuchador: (movimiento: Movimiento) => void,
@@ -190,8 +195,14 @@ export const lienzoDeFoto = (mapa: MapaParaFoto, esperar: Esperar): LienzoDeFoto
       };
     },
     verEdificio: (posicion, desplazamiento, alAcabar) => {
-      const alQuedarQuieto = () => {
+      let dejarElPlazo: (() => void) | undefined;
+      const dejarDeEsperar = () => {
+        mapa.off("moveend", alParar);
         mapa.off("idle", alQuedarQuieto);
+        dejarElPlazo?.();
+      };
+      const alQuedarQuieto = () => {
+        dejarDeEsperar();
         const encontrado = buscar(posicion);
         pintar(encontrado === undefined ? SIN_EDIFICIO : dibujoDelEdificio(encontrado));
         alAcabar(encontrado);
@@ -200,7 +211,10 @@ export const lienzoDeFoto = (mapa: MapaParaFoto, esperar: Esperar): LienzoDeFoto
       const alParar = () => {
         mapa.off("moveend", alParar);
         mapa.on("idle", alQuedarQuieto);
+        dejarElPlazo = esperar(PLAZO_DEL_EDIFICIO_MS, alQuedarQuieto);
       };
+      // Un vuelo a medias da su `moveend` al pararlo: se para antes de esperar el de este.
+      mapa.stop();
       mapa.on("moveend", alParar);
       // Con la preferencia de reducir movimiento, MapLibre salta en lugar de volar.
       mapa.flyTo({
@@ -208,10 +222,7 @@ export const lienzoDeFoto = (mapa: MapaParaFoto, esperar: Esperar): LienzoDeFoto
         zoom: ZOOM_EDIFICIO,
         offset: [desplazamiento[0], desplazamiento[1]],
       });
-      return () => {
-        mapa.off("moveend", alParar);
-        mapa.off("idle", alQuedarQuieto);
-      };
+      return dejarDeEsperar;
     },
     quitarEdificio: () => pintar(SIN_EDIFICIO),
     seguirVuelos: (alCambiar) => {

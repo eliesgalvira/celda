@@ -329,6 +329,17 @@ describe("búsqueda de direcciones con Nominatim", () => {
     }).pipe(Effect.provide(capa));
   });
 
+  it.effect("si el reloj va hacia atrás, espera un segundo y no lo que ha retrocedido", () => {
+    const { capa, peticiones } = montar(new Map());
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(3_600_000);
+      yield* buscar("gràcia");
+      yield* TestClock.setTime(0);
+      yield* buscarConTurno("sants");
+      assert.lengthOf(peticiones, 2);
+    }).pipe(Effect.provide(capa));
+  });
+
   it.effect("guarda las respuestas: repetir la búsqueda no vuelve a preguntar", () => {
     const { capa, peticiones } = montar(new Map([["sagrada familia", [JSON_DE(SAGRADA_FAMILIA)]]]));
     return Effect.gen(function* () {

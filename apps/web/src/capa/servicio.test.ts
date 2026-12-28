@@ -251,6 +251,30 @@ describe("carga de una provincia", () => {
     }),
   );
 
+  it.effect("con los puntos y el índice de claves retirados, también lee los de la vigente", () =>
+    Effect.gen(function* () {
+      // Con otro número de partes, el índice de una versión no sirve para buscar en el de la otra.
+      const manana = publicacionDePrueba(
+        versionDeCapa(NOCHE + DIA),
+        NOCHE + DIA,
+        [...FICHAS, ficha("yoigo-d", 2.21)],
+        2,
+        1,
+      );
+      const respuestas = origenCon(HOY);
+      const { resultado } = yield* conCapa(respuestas, (capa) =>
+        Effect.gen(function* () {
+          yield* capa.resumen;
+          respuestas.clear();
+          for (const [url, respuesta] of origenCon(manana)) respuestas.set(url, respuesta);
+          return yield* Effect.all([capa.puntos, capa.situarClave("yoigo-d")]);
+        }),
+      );
+      assert.strictEqual(resultado[0].puntos.cuantos, 4);
+      assert.deepStrictEqual(resultado[1], Option.some({ clave: "yoigo-d", provincia: "08" }));
+    }),
+  );
+
   it.effect("una provincia sin capa en el resumen no se pide", () =>
     Effect.gen(function* () {
       const { resultado, peticiones } = yield* conCapa(origenCon(HOY), (capa) =>
@@ -554,7 +578,8 @@ describe("dónde está una clave", () => {
         ]),
       );
       assert.deepStrictEqual(resultado.map(errorDe), ["CapaNoDescargada", "CapaNoDescargada"]);
-      assert.lengthOf(peticiones, 4);
+      const deCadaVez = [parteDe(HOY, "movistar-a"), "vigente.json"];
+      assert.deepStrictEqual(peticiones.slice(2), [...deCadaVez, ...deCadaVez]);
     }),
   );
 });

@@ -78,8 +78,9 @@ function Medidas(props: { readonly ficha: Ficha; readonly baremo: Baremo | undef
 }
 
 /**
- * Las medidas comparadas con el baremo de `provincia`. Se monta una vez por provincia: mientras el
- * baremo no ha llegado, o si no llega, las medidas se ven sin comparar (`loadingValue`), sin
+ * Las medidas comparadas con el baremo de `provincia`. Se monta una vez por ficha, porque la
+ * siguiente puede haber salido de otra versión, con su baremo. Uno ya leído no se pide más: mientras
+ * el baremo no ha llegado, o si no llega, las medidas se ven sin comparar (`loadingValue`), sin
  * esperar a nada ni tapar la ficha.
  */
 function Comparadas(props: { readonly ficha: Ficha; readonly provincia: string }) {
@@ -102,12 +103,19 @@ function Comparadas(props: { readonly ficha: Ficha; readonly provincia: string }
  * provincia solo se pide si tiene alguna medida.
  */
 export function ExposicionEnFicha(props: { readonly ficha: Ficha }) {
-  const provincia = createMemo(() =>
-    estacionesConMedidas(props.ficha).length > 0 ? props.ficha.lugar?.provincia?.codigo : undefined,
+  const conBaremo = createMemo(
+    () => {
+      const { clave, lugar } = props.ficha;
+      const provincia = lugar?.provincia?.codigo;
+      return provincia === undefined || estacionesConMedidas(props.ficha).length === 0
+        ? undefined
+        : { clave, provincia };
+    },
+    { equals: (a, b) => a?.clave === b?.clave && a?.provincia === b?.provincia },
   );
   return (
-    <Show when={provincia()} keyed fallback={<Medidas ficha={props.ficha} baremo={undefined} />}>
-      {(codigo) => <Comparadas ficha={props.ficha} provincia={codigo} />}
+    <Show when={conBaremo()} keyed fallback={<Medidas ficha={props.ficha} baremo={undefined} />}>
+      {({ provincia }) => <Comparadas ficha={props.ficha} provincia={provincia} />}
     </Show>
   );
 }

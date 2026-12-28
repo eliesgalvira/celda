@@ -253,6 +253,10 @@ describe("fichas publicadas en el origen estático", () => {
         yield* servir(origen, MANANA, ficheroDe("provincias/08/"));
         yield* servir(origen, MANANA, MANANA.loteDe("movistar-a"));
         assert.deepStrictEqual(yield* Fiber.join(lectura), Option.some(cambiada));
+        // Y se compara con el baremo de su versión, no con el de la del mapa.
+        yield* Effect.forkChild(fichas.baremo("08"));
+        const url = `${ORIGEN}/${ficheroDeBaremo(MANANA.version, "08")}`;
+        yield* contestar(origen, url, 404, "");
       }),
     );
   });

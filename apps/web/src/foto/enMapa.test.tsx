@@ -25,6 +25,7 @@ import {
   PISTA_ACERCATE_MS,
   PISTA_SIN_CONTORNO_MS,
   PLAZO_DE_LA_FOTO_MS,
+  PLAZO_DEL_EDIFICIO_MS,
 } from "./enMapa.ts";
 import type { Movimiento } from "../mapa/vistaInicial.ts";
 import { ZOOM_EDIFICIO } from "./foto.ts";
@@ -539,6 +540,7 @@ const mapaDePrueba = (pintado: Partial<Record<string, ReadonlyArray<RasgoDelMapa
   const prohibida = (nombre: string) => () => {
     prohibidas.push(nombre);
   };
+  let volando = false;
   const mapa: MapaParaFoto & MapaQueNoSeToca = {
     getGlobalState: () => estado,
     setGlobalStateProperty: (nombre, valor) => {
@@ -555,7 +557,15 @@ const mapaDePrueba = (pintado: Partial<Record<string, ReadonlyArray<RasgoDelMapa
     removeLayer: prohibida("removeLayer"),
     addSource: prohibida("addSource"),
     removeSource: prohibida("removeSource"),
+    // Como MapLibre: solo da un `moveend` si había un vuelo que parar.
+    stop: () => {
+      if (!volando) return;
+      volando = false;
+      for (const escuchador of escuchadores.get("moveend") ?? []) escuchador({});
+    },
     flyTo: (opciones) => {
+      mapa.stop();
+      volando = true;
       vuelos.push({ ...opciones });
     },
     on: (evento, escuchador) => {
@@ -732,7 +742,8 @@ describe("lienzo de la foto en un mapa de MapLibre", () => {
         { properties: {}, geometry: { type: "Polygon", coordinates: cuadrado(10, 12) } },
       ],
     });
-    const lienzo = lienzoDeFoto(m.mapa, relojDePrueba().esperar);
+    const reloj = relojDePrueba();
+    const lienzo = lienzoDeFoto(m.mapa, reloj.esperar);
     const encontrados: Array<EdificioEncontrado | undefined> = [];
     lienzo.verEdificio(SITIO, [216, 0], (encontrado) => encontrados.push(encontrado));
     await m.emitirEnOtraTarea("moveend");
@@ -744,8 +755,22 @@ describe("lienzo de la foto en un mapa de MapLibre", () => {
     await m.emitirEnOtraTarea("moveend");
     dejar();
     assert.strictEqual(m.escuchadores(), 0);
+    assert.strictEqual(reloj.pendientes(), 0);
     await m.emitirEnOtraTarea("idle");
     assert.lengthOf(encontrados, 1);
+
+    // Con una tesela colgada no llega `idle`: se busca en lo que hay al vencer el plazo.
+    lienzo.verEdificio(SITIO, [216, 0], (encontrado) => encontrados.push(encontrado));
+    await m.emitirEnOtraTarea("moveend");
+    reloj.avanzar(PLAZO_DEL_EDIFICIO_MS);
+    assert.lengthOf(encontrados, 2);
+
+    // El final de un vuelo a medias no adelanta el plazo del siguiente, que aún vuela.
+    lienzo.verEdificio(SITIO, [216, 0], () => {})();
+    const dejarElSegundo = lienzo.verEdificio(SITIO, [216, 0], () => {});
+    assert.strictEqual(reloj.pendientes(), 0);
+    dejarElSegundo();
+    assert.strictEqual(m.escuchadores(), 0);
   });
 
   it("un movimiento de la web es un vuelo hasta que se para; uno de la persona, no", () => {

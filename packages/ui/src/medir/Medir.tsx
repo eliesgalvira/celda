@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
 import { cva, type VariantProps } from "class-variance-authority";
-import { For, Show } from "solid-js";
+import { For, onSettled, Show } from "solid-js";
 
 import { Etiqueta } from "../Etiqueta.tsx";
 
@@ -23,13 +23,23 @@ export const variantesNota = cva("flex flex-col gap-1 px-4 py-3", {
 
 export type NotaProps = VariantProps<typeof variantesNota> & {
   readonly titulo?: string;
+  /** Si al salir desplaza el panel hasta ella: dice qué hacer ahora, y no puede quedar fuera. */
+  readonly aLaVista?: boolean;
   readonly children: JSX.Element;
 };
 
 /** Un recuadro de texto dentro de un diálogo o un panel. No se anuncia: está ahí desde el principio. */
 export function Nota(props: NotaProps) {
+  let recuadro: HTMLDivElement | undefined;
+  onSettled(() => {
+    if (props.aLaVista === true) recuadro?.scrollIntoView({ block: "nearest" });
+  });
   return (
-    <div data-tono={props.tono ?? "info"} class={variantesNota({ tono: props.tono })}>
+    <div
+      ref={(el) => (recuadro = el)}
+      data-tono={props.tono ?? "info"}
+      class={variantesNota({ tono: props.tono })}
+    >
       <Show when={props.titulo}>
         <p class="text-base font-semibold">{props.titulo}</p>
       </Show>

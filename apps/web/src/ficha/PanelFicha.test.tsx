@@ -441,6 +441,37 @@ describe("panel del emplazamiento", () => {
     assert.isNull(queryByRole("link", { name: "digimobil.es" }));
   });
 
+  it("con solo bandas de 26 GHz, no dice que aún no se conocen", async () => {
+    const banda = {
+      referencia: "B B -2300999",
+      compania: "orange",
+      rangos: [{ desdeMhz: 25_700, hastaMhz: 26_700 }],
+      mhz: null,
+      anio: 2023,
+    } as const;
+    const { findByRole, getByRole, getByText, origen } = abrir(PEDRALBES.clave);
+    await responder(origen, {
+      ...PEDRALBES,
+      estaciones: PEDRALBES.estaciones.map((e) => ({
+        ...e,
+        bandas: [banda],
+        bandasSinLeer: false,
+      })),
+    });
+    await findByRole("article", { name: TITULO_PEDRALBES });
+    assert.isNotNull(
+      getByText(
+        textoEntero(
+          "Aquí emite Orange. Sus bandas no son de las habituales de 4G y 5G. No se sabe si da 4G o 5G.",
+        ),
+      ),
+    );
+    assert.include(
+      getByRole("row", { name: /^Orange/u }).textContent,
+      "Sus bandas no son ninguna de estas",
+    );
+  });
+
   it("con una sola compañía, dice que el registro no tiene ficha para el emplazamiento", async () => {
     const sinFicha: Ficha = {
       ...PEDRALBES,
@@ -827,6 +858,33 @@ describe("panel del emplazamiento", () => {
       }
       assert.deepStrictEqual(pedidosDeBaremos(origen), [URL_DEL_BAREMO]);
       assert.deepStrictEqual(origen.abiertas(), []);
+    });
+
+    it("si la siguiente ficha sale de una versión más reciente, se compara con el baremo de esa", async () => {
+      const { findByRole, findByText, origen } = abrir(CON_MEDIDAS.clave);
+      await responder(origen, CON_MEDIDAS);
+      await findByRole("heading", { name: TITULO_CAMPUS_NORD });
+      await contestar(origen, URL_DEL_BAREMO, 404, "");
+
+      // Se publica otra versión, y el origen retira los lotes de la del mapa.
+      const manana = NOCHE + 86_400_000;
+      const nueva = publicacionDePrueba(versionDeCapa(manana), manana, [PEDRALBES_CON_MEDIDAS]);
+      navegar(ruta.emplazamiento(PEDRALBES.clave, "08"));
+      flush();
+      await contestar(origen, urlDelLote(PEDRALBES.clave), 404, "");
+      for (const prefijo of ["vigente.json", "resumen@", "provincias/08/", "fichas/08/"]) {
+        const fichero = [...nueva.ficheros.keys()].find((f) => f.startsWith(prefijo)) ?? "";
+        await contestar(origen, `${ORIGEN}/${fichero}`, 200, nueva.ficheros.get(fichero) ?? "");
+      }
+      await contestar(
+        origen,
+        `${ORIGEN}/${ficheroDeBaremo(nueva.version, "08")}`,
+        200,
+        generarBaremo({ ...BAREMO, version: nueva.version }),
+      );
+      assert.isNotNull(
+        await findByText(/^Se compara con las medidas de la provincia de Barcelona/u),
+      );
     });
   });
 

@@ -160,7 +160,7 @@ export const textosDelFallo = (fallo: FalloAlCompartir, ahora: number): TextosDe
     case "BuzonSinRespuesta":
       return {
         titulo: "No se ha podido enviar",
-        texto: `Puede que falle la conexión. ${SE_QUEDA}`,
+        texto: `Puede que falle la conexión. Si se repite, recarga la página. ${SE_QUEDA}`,
       };
     case "EnvioVetado":
       return {

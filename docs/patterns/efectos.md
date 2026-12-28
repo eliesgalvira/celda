@@ -162,7 +162,7 @@ Veredictos: **seguro**, no podía reabrirse solo ni por cambios ajenos; **arregl
 | `buzon/DialogoCorroborar.tsx` | el borrador de la corroboración, con su identificador y su fecha | fija | nuevo (#56) | seguro | `recursoFijo("buzon:corroboracion")` |
 | `foto/enMapa.ts`, foto aérea | el estado `fotoAerea` del estilo, la visibilidad de la capa de la foto y, con ella, las teselas del PNOA | el lienzo y si se ve: encendida, con la cámara sin volar y sin un «Ver el edificio» por despegar, por `mismosCampos` | nuevo (#64); desde el #67 se quita durante los vuelos | seguro | `recurso("mapa:foto")`; no cierra nada: apagar es otra clave. Encenderla y apagarla a mitad de vuelo no toca el mapa hasta que llega |
 | `foto/enMapa.ts`, vuelos de la cámara | `map.on("movestart"/"moveend")` | el lienzo | nuevo (#67) | seguro | `recurso("mapa:vuelos")`; el aviso escribe el lienzo que vuela, que no cambia mientras dura el vuelo. Un vuelo cambia la clave de la foto dos veces, al despegar y al llegar; un gesto, un salto o un vuelo que interrumpe otro en la misma tarea, ninguna |
-| `foto/enMapa.ts`, «Ver el edificio» | `flyTo`, `moveend` y un `idle`, y el edificio resaltado | el lienzo y el pedido de la pulsación, un objeto nuevo por pulsación; otro emplazamiento lo borra | nuevo (#64) | seguro | `recurso("mapa:edificio")`; el cierre quita los escuchadores y, si no hay otro pedido, el resaltado |
+| `foto/enMapa.ts`, «Ver el edificio» | `flyTo`, `moveend` y un `idle`, o 4 s sin él, y el edificio resaltado | el lienzo y el pedido de la pulsación, un objeto nuevo por pulsación; otro emplazamiento lo borra | nuevo (#64) | seguro | `recurso("mapa:edificio")`; el cierre quita los escuchadores y, si no hay otro pedido, el resaltado |
 | `foto/enMapa.ts`, pista sin contorno | una espera de 4 s (`esperar`) | el resultado de la última pulsación si no encontró edificio | nuevo | seguro | `recurso("mapa:edificio-pista")`; al vencer apunta ese resultado como visto, y la clave no cambia |
 | `foto/enMapa.ts`, pista «Acércate» | una espera de 4 s (`PISTA_ACERCATE_MS`) | la última pulsación del control desde demasiado lejos, mientras el mapa siga lejos | nuevo (05/10/2026) | seguro | `recurso("mapa:foto-acercate")`; otra pulsación es otro objeto y vuelve a contar el plazo, y llegar al zoom de la foto la cierra |
 | `ui/Dialogo.tsx` | `showModal` y el foco | fija | `onSettled` | seguro | `recursoFijo("dialogo")` |
@@ -173,7 +173,7 @@ Veredictos: **seguro**, no podía reabrirse solo ni por cambios ajenos; **arregl
 |---|---|---|---|
 | `App.tsx` | `document.title` | la ruta | seguro |
 | `ficha/PanelFicha.tsx`, memo `ficha` | lee el lote (red) con `leerEnSolid` | la clave y la provincia del enlace, dos textos | seguro |
-| `ficha/Exposicion.tsx`, memo `baremo` | lee el baremo de exposición de la provincia (red) con `leerEnSolid` | la provincia, un texto; el componente se monta una vez por provincia | seguro |
+| `ficha/Exposicion.tsx`, memo `baremo` | lee el baremo de exposición de la provincia (red) con `leerEnSolid` | la provincia, un texto; el componente se monta una vez por ficha | seguro |
 | `ejercicio/PanelEjercicio.tsx` | olvida las bandas leídas | la zona (`defer`) | seguro |
 | `ejercicio/PanelEjercicio.tsx` | manda la zona al mapa | la zona resuelta y el dibujo, calculado en la primera función | seguro |
 | `mapa/PantallaMapa.tsx` | lleva el mapa a la primera lectura (`easeTo`) | todo el estado de la ubicación; solo actúa al pasar de «pidiendo» a GPS | seguro |

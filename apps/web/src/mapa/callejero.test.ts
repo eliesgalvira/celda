@@ -9,6 +9,7 @@ import {
   type EventoDeFuente,
   type MapaConCallejero,
   PLAZO_DEL_PRINCIPAL_MS,
+  PLAZO_DEL_RESTO_MS,
   vigilarCallejero,
 } from "./callejero.ts";
 import type { MotivoFallo } from "./estado.ts";
@@ -70,16 +71,26 @@ const TESELA = { estado: "loaded" };
 
 describe("vigilar el callejero", () => {
   it("está listo con la primera tesela del mapa base, una sola vez, y ya no espera a la reserva", () => {
-    const { avisos, emitir, reloj } = montar();
+    const { avisos, emitir } = montar();
     emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE });
     assert.deepStrictEqual(avisos, []);
     emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE, tile: TESELA });
     emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE, tile: TESELA });
-    assert.deepStrictEqual(avisos, ["listo"]);
-    assert.strictEqual(reloj.pendientes(), 0);
-    reloj.avanzar(PLAZO_DEL_PRINCIPAL_MS * 10);
     emitir("error", { sourceId: FUENTE_MAPA_BASE });
     assert.deepStrictEqual(avisos, ["listo"]);
+  });
+
+  it("si falla o se cuelga una de las demás teselas, se enseña lo que haya al vencer su plazo", () => {
+    const { avisos, emitir, reloj, quitar } = montar();
+    emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE, tile: TESELA, isSourceLoaded: false });
+    emitir("error", { sourceId: FUENTE_MAPA_BASE });
+    reloj.avanzar(PLAZO_DEL_RESTO_MS - 1);
+    assert.deepStrictEqual(avisos, ["listo"]);
+    reloj.avanzar(1);
+    emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE, tile: TESELA, isSourceLoaded: true });
+    assert.deepStrictEqual(avisos, ["listo", "completo"]);
+    quitar();
+    assert.strictEqual(reloj.pendientes(), 0);
   });
 
   it("si la primera tesela del principal no llega a tiempo, pasa a la reserva una sola vez", () => {
@@ -144,7 +155,7 @@ describe("vigilar el callejero", () => {
   });
 
   it("está completo una sola vez, cuando han llegado todas las teselas que se ven", () => {
-    const { avisos, emitir } = montar();
+    const { avisos, emitir, reloj } = montar();
     // La silueta y los límites son fuentes de Celda: no cuentan.
     emitir("sourcedata", { sourceId: "silueta", isSourceLoaded: true });
     emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE, tile: TESELA, isSourceLoaded: false });
@@ -152,6 +163,7 @@ describe("vigilar el callejero", () => {
     emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE, tile: TESELA, isSourceLoaded: true });
     emitir("sourcedata", { sourceId: FUENTE_MAPA_BASE, tile: TESELA, isSourceLoaded: true });
     assert.deepStrictEqual(avisos, ["listo", "completo"]);
+    assert.strictEqual(reloj.pendientes(), 0);
   });
 
   it("con la reserva, está completo cuando han llegado las del IGN, también las vacías", () => {
