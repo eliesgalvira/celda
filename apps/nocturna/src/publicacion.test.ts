@@ -15,7 +15,6 @@ import { indexarMunicipios, type LimitesDeMunicipios } from "@celda/dominio/muni
 import {
   type CapaDeProvincia,
   decodificarManifiesto,
-  ficheroDeManifiesto,
   leerCapaDeProvincia,
   leerLoteDeProvincia,
   leerParteDelIndice,
@@ -23,30 +22,35 @@ import {
   parteDeClave,
   PARTES_DEL_INDICE,
   type ResumenLeido,
+  selloDeManifiesto,
+  selloDeVersion,
 } from "@celda/dominio/provincias";
 import {
   capaGrabadaPorCajas,
   type FuenteGrabada,
   muestraCampusNord,
 } from "@celda/ingesta/pruebas/grabado";
+import { AlmacenDeFicheros } from "@celda/publicacion/almacen";
 import {
   DatosPublicables,
   publicar as publicarDatos,
   retirarVersionesViejas,
   VERSIONES_ANTERIORES,
 } from "@celda/publicacion/publicar";
+import { planearCapas } from "@celda/publicacion/vercel";
 import { conCuadros } from "@celda/publicacion/zonas";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { LICENCIAS } from "@celda/dominio/licencias";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import { TestClock } from "effect/testing";
 import * as SqlClient from "effect/unstable/sql/SqlClient";
 
-import { conBase, conEntorno, type Entorno, unaNoche } from "./pruebas/entorno.ts";
+import { conBase, conEntorno, contenidoDe, type Entorno, unaNoche } from "./pruebas/entorno.ts";
 
 /**
  * La publicación compartida (`packages/publicacion`) sobre los datos de la base SQLite de la
@@ -171,10 +175,10 @@ const ingerir = (entorno: Entorno, grabada: FuenteGrabada) =>
   unaNoche(entorno, capaGrabadaPorCajas("registro-oficial", grabada), { sinPublicar: true });
 
 /** Publica a mano lo que hay en la base, en el almacén vigilado del entorno. */
-const publicar = (entorno: Entorno) =>
+const publicar = (entorno: Entorno, porLote = POR_LOTE) =>
   conBase(
     entorno.base,
-    publicarDatos(ZONAS, POR_LOTE).pipe(Effect.provide(entorno.almacenVigilado)),
+    publicarDatos(ZONAS, porLote).pipe(Effect.provide(entorno.almacenVigilado)),
   );
 
 /** Un fichero del almacén, o `undefined` si no está. */
@@ -223,6 +227,12 @@ const leerVigente = (entorno: Entorno) =>
     };
     return leida;
   });
+
+/** Los manifiestos del almacén de una versión, uno por cada vez que ha dado otros ficheros. */
+const manifiestosDe = (entorno: Entorno, version: string) =>
+  Effect.map(contenidoDe(entorno.almacen), (almacen) =>
+    [...almacen.keys()].filter((f) => selloDeManifiesto(f) === selloDeVersion(version)),
+  );
 
 /** Las fichas del lote de un emplazamiento leído. */
 const fichasDelLote = (entorno: Entorno, leida: Leida, e: EmplazamientoLeido) =>
@@ -347,7 +357,8 @@ describe("publicación de la capa y las fichas (base SQLite, almacén en carpeta
           assert.strictEqual(escritos.length, publicada.lotes + 2 + new Set(partes).size + 1 + 3);
           assert.strictEqual(escritos.at(-4), leida.resumen.puntos);
           assert.match(leida.resumen.puntos, /^puntos\/[0-9a-f]{16}\.json$/u);
-          assert.strictEqual(escritos.at(-3), ficheroDeManifiesto(version));
+          const manifiestos = yield* manifiestosDe(entorno, version);
+          assert.deepStrictEqual(escritos.slice(-3, -2), manifiestos);
           assert.strictEqual(escritos.at(-2), leida.vigente.resumen);
           assert.strictEqual(escritos.at(-1), FICHERO_VIGENTE);
           assert.strictEqual(publicada.escritos, escritos.length);
@@ -415,7 +426,7 @@ describe("publicación de la capa y las fichas (base SQLite, almacén en carpeta
           // El manifiesto lista las capas, los lotes, el índice y los puntos, que no llevan la
           // versión en el nombre.
           const manifiesto = decodificarManifiesto(
-            (yield* leer(entorno, ficheroDeManifiesto(version))) ?? "",
+            (yield* leer(entorno, manifiestos[0] ?? "")) ?? "",
           );
           assert.deepStrictEqual(
             Result.getOrUndefined(manifiesto)?.ficheros,
@@ -478,28 +489,6 @@ describe("publicación de la capa y las fichas (base SQLite, almacén en carpeta
           }
         }),
       ),
-  );
-
-  it.effect("no pisa un fichero con otro contenido y no cambia la vigente", () =>
-    conEntorno((entorno) =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const ocupado = path.join(entorno.almacen, ficheroDeManifiesto(versionDeCapa(NOCHE)));
-        yield* fs.makeDirectory(entorno.almacen, { recursive: true });
-        yield* fs.writeFileString(ocupado, '{"version":"otra cosa"}');
-
-        yield* TestClock.setTime(NOCHE);
-        yield* ingerir(entorno, yield* muestraCampusNord);
-        const fallo = yield* Effect.flip(publicar(entorno));
-        assert.strictEqual(fallo._tag, "FicheroInmutable");
-        assert.strictEqual(yield* fs.readFileString(ocupado), '{"version":"otra cosa"}');
-        assert.isUndefined(yield* leer(entorno, FICHERO_VIGENTE));
-        assert.isFalse(
-          (yield* fs.readDirectory(entorno.almacen)).some((f) => f.startsWith("resumen@")),
-        );
-      }),
-    ),
   );
 
   it.effect("no retrocede si el almacén ya tiene una versión posterior", () =>
@@ -569,6 +558,84 @@ describe("publicación de la capa y las fichas (base SQLite, almacén en carpeta
           );
           const despues = yield* leerVigente(entorno);
           assert.strictEqual(despues.vigente.resumen, leida.vigente.resumen);
+        }),
+      ),
+  );
+
+  it.effect(
+    "los mismos datos se publican otra vez en otro formato, y el build monta el nuevo",
+    () =>
+      conEntorno((entorno) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* TestClock.setTime(NOCHE);
+          yield* ingerir(entorno, yield* muestraCampusNord);
+          yield* publicar(entorno);
+          const antes = yield* leerVigente(entorno);
+
+          // Un formato nuevo no lee el resumen de antes, y con los mismos datos da otros ficheros:
+          // aquí, otro reparto de las fichas en lotes.
+          yield* fs.writeFileString(path.join(entorno.almacen, antes.vigente.resumen), "{}");
+          const otra = yield* publicar(entorno, 2 * POR_LOTE);
+          assert.strictEqual(otra.tipo, "publicada");
+          const despues = yield* leerVigente(entorno);
+          assert.strictEqual(despues.vigente.version, antes.vigente.version);
+          assert.lengthOf(yield* manifiestosDe(entorno, otra.version), 2);
+          yield* comprobarFichas(entorno, despues);
+
+          // El build monta la publicación vigente y la anterior, con los lotes de las dos.
+          const origen = yield* Effect.service(AlmacenDeFicheros).pipe(
+            Effect.provide(entorno.almacenVigilado),
+          );
+          const plan = yield* planearCapas(origen);
+          assert.lengthOf(plan.manifiestos, 2);
+          const [suyo] = plan.manifiestos;
+          for (const capa of despues.capas.values())
+            assert.includeMembers([...suyo.ficheros], [...capa.lotes]);
+          for (const capa of antes.capas.values())
+            assert.includeMembers([...plan.ficheros], [...capa.lotes]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "rehacer la cobertura no retrocede si otra publicación ha avanzado mientras tanto",
+    () =>
+      conEntorno((entorno) =>
+        Effect.gen(function* () {
+          const grabada = yield* muestraCampusNord;
+          yield* TestClock.setTime(NOCHE);
+          yield* ingerir(entorno, grabada);
+          yield* publicar(entorno);
+          // Un barrido nuevo sin cambios: publicar solo tiene que rehacer el resumen.
+          yield* TestClock.adjust(DIA);
+          yield* ingerir(entorno, grabada);
+
+          // Al guardar ese resumen, otra publicación deja una versión posterior.
+          const posterior = codificarVigente({
+            ...(yield* leerVigente(entorno)).vigente,
+            version: versionDeCapa(NOCHE + 2 * DIA),
+            fecha: NOCHE + 2 * DIA,
+          });
+          const lento = Layer.effect(
+            AlmacenDeFicheros,
+            Effect.map(AlmacenDeFicheros, (real) =>
+              AlmacenDeFicheros.of({
+                ...real,
+                guardar: (fichero, contenido) =>
+                  Effect.tap(real.guardar(fichero, contenido), () =>
+                    real.cambiarVigente(posterior),
+                  ),
+              }),
+            ),
+          ).pipe(Layer.provide(entorno.almacenVigilado));
+          const lenta = yield* conBase(
+            entorno.base,
+            publicarDatos(ZONAS, POR_LOTE).pipe(Effect.provide(lento)),
+          );
+          assert.strictEqual(lenta.tipo, "barrido");
+          assert.strictEqual(yield* leer(entorno, FICHERO_VIGENTE), posterior);
         }),
       ),
   );
@@ -769,7 +836,7 @@ describe("publicación de la capa y las fichas (base SQLite, almacén en carpeta
             ]);
             // La primera ya no está, ni su capa de Barcelona; la de Lleida es la misma y sigue.
             assert.isUndefined(yield* leer(entorno, primera.vigente.resumen ?? ""));
-            assert.isUndefined(yield* leer(entorno, ficheroDeManifiesto(primera.vigente.version)));
+            assert.isEmpty(yield* manifiestosDe(entorno, primera.vigente.version));
             const barcelona = primera.resumen.provincias.find((p) => p.codigo === "08")?.fichero;
             const lleida = primera.resumen.provincias.find((p) => p.codigo === "25")?.fichero;
             assert.isUndefined(yield* leer(entorno, barcelona ?? ""));

@@ -168,6 +168,21 @@ describe("correccionesDeFicha", () => {
     assert.deepStrictEqual(correccionesDeFicha(aceptadas.toReversed()), porEmplazamiento);
   });
 
+  it("una corroboración suma aunque cite una propuesta que se juntó con otra igual", () => {
+    // Dos emplazamientos con la misma corrección se han juntado en uno.
+    const primera = correccion();
+    const igual = correccion({ cambio: { tipo: "posicion", posicion: AL_ESTE_Y_UN_POCO } });
+    const aceptadas = [
+      aceptada(primera, "a"),
+      aceptada(igual, "b", ACEPTADA + 1000),
+      aceptada(corroboracion(igual.id), "c", ACEPTADA + 2000),
+    ];
+    const [unica, ...mas] = correccionesDeFicha(aceptadas).get("movistar-0802532") ?? [];
+    assert.strictEqual(unica?.clave, primera.id);
+    assert.strictEqual(unica?.personas, 3);
+    assert.isEmpty(mas);
+  });
+
   it("deja fuera los emplazamientos que faltan", () => {
     const falta = correccion({
       emplazamiento: null,

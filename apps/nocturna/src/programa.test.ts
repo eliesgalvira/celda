@@ -340,6 +340,32 @@ describe("ingesta nocturna (base SQLite, almacén en carpeta, registro oficial g
     }),
   );
 
+  it.effect("una noche cortada entre la fusión y su cierre publica después lo que retiró", () =>
+    conEntorno((entorno) =>
+      Effect.gen(function* () {
+        const grabada = yield* muestraCampusNord;
+        yield* TestClock.setTime(NOCHE);
+        yield* unaNoche(entorno, registroOficial(grabada));
+        yield* TestClock.adjust(DIA);
+        yield* unaNoche(entorno, registroOficial(sinQuitado(grabada)));
+        yield* TestClock.adjust(DIA);
+        const cortada = yield* Effect.exit(
+          unaNoche(entorno, registroOficial(sinQuitado(grabada)), {
+            envolverBase: (base) => ({ ...base, completar: () => Effect.die("se ha ido la luz") }),
+          }),
+        );
+        assert.isTrue(Exit.isFailure(cortada));
+        yield* TestClock.adjust(DIA);
+        const siguiente = yield* unaNoche(entorno, registroOficial(sinQuitado(grabada)));
+        assert.strictEqual(siguiente.publicacion.tipo, "publicada");
+        const publicado = publicadoEn(yield* contenidoDe(entorno.almacen));
+        assert.isFalse(
+          publicado.emplazamientos.some((e) => e.emplazamiento.clave === "vodafone-079808"),
+        );
+      }),
+    ),
+  );
+
   it.effect("una baja exige dos barridos seguidos sin verla", () =>
     conEntorno((entorno) =>
       Effect.gen(function* () {

@@ -59,14 +59,19 @@ export class CuadroSinDividir extends Schema.TaggedError<CuadroSinDividir>()("Cu
 /**
  * Un cuadro que vuelve vacío cuando la base tiene estaciones vigentes en él. Es un fallo de la
  * fuente y no un listado sin estaciones: guardarlo contaría todas como ausentes y dos barridos
- * así las retirarían.
+ * así las retirarían. Si el cuadro se ha quedado vacío de verdad, se deja pasar como cualquier
+ * cambio masivo, subiendo el límite al 100 % en una ejecución.
  */
 export class CuadroVacio extends Schema.TaggedError<CuadroVacio>()("CuadroVacio", {
   cuadro: Cuadro,
   vigentes: Schema.Int,
 }) {
   override get message() {
-    return `el listado del cuadro ${this.cuadro} ha vuelto vacío y la base tiene ${this.vigentes} estaciones vigentes en él`;
+    return (
+      `el listado del cuadro ${this.cuadro} ha vuelto vacío y la base tiene ${this.vigentes} ` +
+      "estaciones vigentes en él. Si es de verdad, sube el límite al 100 en una ejecución " +
+      "(CELDA_REGISTRO_CAMBIO_MASIVO_POR_CIENTO)"
+    );
   }
 }
 
@@ -331,7 +336,10 @@ export class BaseDeBarrido extends Context.Service<
       fecha: number,
       desde: number,
     ) => Effect.Effect<BarridoAbierto>;
-    /** Observaciones vigentes de la fuente en el cuadro. */
+    /**
+     * Observaciones vigentes de la fuente en el cuadro, sin las que ya faltaron en su último
+     * barrido.
+     */
     readonly vigentesEn: (fuente: Fuente, cuadro: Cuadro) => Effect.Effect<number>;
     /**
      * En una transacción: guarda los registros del cuadro (`trasListado`) y los da por vistos,
@@ -345,17 +353,22 @@ export class BaseDeBarrido extends Context.Service<
       limite: LimiteDeCambios,
     ) => Effect.Effect<{ readonly creados: number; readonly cambiados: number }, CambioMasivo>;
     /**
+     * Falla con `CambioMasivo` si las observaciones vigentes de los cuadros de un barrido que no se
+     * han visto desde que empezó son demasiadas para `limite`. No cambia nada.
+     */
+    readonly comprobarCierre: (
+      barrido: string,
+      limite: LimiteDeCambios,
+    ) => Effect.Effect<void, CambioMasivo>;
+    /**
      * Cierra un barrido: cuenta una ausencia (`trasAusencia`, con fecha `fecha`) a las
-     * observaciones vigentes de sus cuadros que no se han visto desde que empezó. Si son
-     * demasiadas para `limite` no cuenta ninguna y falla con `CambioMasivo`, con el barrido aún en
-     * curso.
+     * observaciones vigentes de sus cuadros que no se han visto desde que empezó.
      */
     readonly cerrarBarrido: (
       barrido: string,
       fecha: number,
       fin: number,
-      limite: LimiteDeCambios,
-    ) => Effect.Effect<{ readonly retirados: number }, CambioMasivo>;
+    ) => Effect.Effect<{ readonly retirados: number }>;
     /** Da un barrido por fallido: no cuenta ausencias y la próxima vez empieza otro. */
     readonly fallarBarrido: (barrido: string, fin: number, motivo: string) => Effect.Effect<void>;
     /**
@@ -522,16 +535,18 @@ export interface Barrida {
 }
 
 /**
- * Recorre un cuadro y comprueba que no ha vuelto vacío cuando la base tiene estaciones en él.
+ * Recorre un cuadro y comprueba que no ha vuelto vacío cuando la base tiene estaciones en él, salvo
+ * con un límite que lo deja cambiar entero.
  */
 const recorrerYComprobar = Effect.fn("Barrido.cuadro")(function* (
   fuente: Fuente,
   cuadro: Cuadro,
   guardadas: ReadonlyArray<Caja>,
+  limite: LimiteDeCambios,
 ) {
   const base = yield* BaseDeBarrido;
   const recorrido = yield* recorrerCuadro(cuadro, guardadas);
-  if (recorrido.registros.length === 0) {
+  if (recorrido.registros.length === 0 && limite.fraccion < 1) {
     const vigentes = yield* base.vigentesEn(fuente, cuadro);
     if (vigentes > 0) {
       return yield* new CuadroVacio({ cuadro, vigentes });
@@ -572,7 +587,7 @@ const barrerZona = Effect.fn("Barrido.zona")(function* (
   let fallo: FalloDeZona | undefined;
   for (const cuadro of abierto.cuadros.filter((c) => !abierto.hechos.has(c))) {
     const recorrido = yield* Effect.result(
-      recorrerYComprobar(extractor.fuente, cuadro, abierto.cajas.get(cuadro) ?? []),
+      recorrerYComprobar(extractor.fuente, cuadro, abierto.cajas.get(cuadro) ?? [], limite),
     );
     if (Result.isFailure(recorrido)) {
       fallo = recorrido.failure;
@@ -667,24 +682,25 @@ const barrerZonas = Effect.fn("Barrido.zonas")(function* (
     }
   }
   // Con un cambio masivo no se cierra ningún barrido: no se cuenta ninguna ausencia ni se retira
-  // nada. Los que acabaron bien siguen en curso y se cierran en la ejecución que los retome.
+  // nada. Por eso se comprueban todos antes de cerrar el primero. Los que acabaron bien siguen en
+  // curso y se cierran en la ejecución que los retome.
   for (const { indice, barrido } of detenida === undefined ? porCerrar : []) {
-    const cerrado = yield* Effect.result(
-      base.cerrarBarrido(barrido, fecha, yield* Clock.currentTimeMillis, limite),
-    );
+    const comprobado = yield* Effect.result(base.comprobarCierre(barrido, limite));
+    if (Result.isSuccess(comprobado)) continue;
     const hecha = hechas[indice];
-    if (Result.isFailure(cerrado)) {
-      const motivo = describirFallo(cerrado.failure);
-      errores.push(`Zona ${hecha?.zona ?? ""}: ${motivo}`);
-      // El barrido falla: la ejecución siguiente empieza otro, que vuelve a pedir sus cuadros.
-      yield* base.fallarBarrido(barrido, yield* Clock.currentTimeMillis, motivo);
-      detenida = motivo;
-      parada = motivo;
-      if (hecha !== undefined) hechas[indice] = { ...hecha, estado: "fallido", error: motivo };
-      break;
-    }
+    const motivo = describirFallo(comprobado.failure);
+    errores.push(`Zona ${hecha?.zona ?? ""}: ${motivo}`);
+    // El barrido falla: la ejecución siguiente empieza otro, que vuelve a pedir sus cuadros.
+    yield* base.fallarBarrido(barrido, yield* Clock.currentTimeMillis, motivo);
+    detenida = motivo;
+    parada = motivo;
+    if (hecha !== undefined) hechas[indice] = { ...hecha, estado: "fallido", error: motivo };
+    break;
+  }
+  for (const { indice, barrido } of detenida === undefined ? porCerrar : []) {
+    const { retirados } = yield* base.cerrarBarrido(barrido, fecha, yield* Clock.currentTimeMillis);
+    const hecha = hechas[indice];
     if (hecha !== undefined) {
-      const { retirados } = cerrado.success;
       hechas[indice] = { ...hecha, observaciones: { ...hecha.observaciones, retirados } };
     }
   }

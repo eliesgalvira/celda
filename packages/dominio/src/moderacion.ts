@@ -8,6 +8,7 @@ import {
 } from "./aportacion.ts";
 import { Coordenada, distanciaMetros } from "./area.ts";
 import { Compania, NOMBRE_COMPANIA } from "./compania.ts";
+import type { Emplazamiento } from "./emplazamiento.ts";
 import { type CorreccionDeFicha, Ficha } from "./ficha.ts";
 
 /**
@@ -457,6 +458,8 @@ export type PaginaParaPublicar = typeof PaginaParaPublicar.Type;
 
 interface Grupo {
   readonly clave: string;
+  /** Las claves de todas las propuestas que se han juntado en esta corrección. */
+  readonly claves: Set<string>;
   readonly cambio: Cambio;
   readonly aceptadaEl: number;
   readonly personas: Set<string>;
@@ -468,8 +471,9 @@ interface Grupo {
  *
  * - Las correcciones propuestas del mismo emplazamiento que dicen lo mismo (`mismoCambio`) son una
  *   sola corrección. Su clave y su cambio son los de la primera que se aceptó.
- * - Una corroboración suma a la corrección cuya clave cita, si es del mismo emplazamiento. Si no
- *   hay ninguna con esa clave, no cuenta.
+ * - Una corroboración suma a la corrección en que está la propuesta que cita, si es del mismo
+ *   emplazamiento. Puede citar una que no es la primera: dos emplazamientos con la misma corrección
+ *   se han juntado. Si no hay ninguna con esa clave, no cuenta.
  * - `personas` cuenta cada `persona` una vez por corrección (ADR 0020).
  * - Un emplazamiento que falta no sale aquí: no tiene ficha a la que ir.
  *
@@ -489,11 +493,13 @@ export const correccionesDeFicha = (
     if (grupo === undefined) {
       grupos.push({
         clave: id,
+        claves: new Set([id]),
         cambio: contenido.cambio,
         aceptadaEl,
         personas: new Set([persona]),
       });
     } else {
+      grupo.claves.add(id);
       grupo.personas.add(persona);
     }
     porEmplazamiento.set(contenido.emplazamiento, grupos);
@@ -502,7 +508,7 @@ export const correccionesDeFicha = (
     if (contenido.tipo !== "corroboracion") continue;
     const grupo = porEmplazamiento
       .get(contenido.emplazamiento)
-      ?.find((g) => g.clave === contenido.correccion);
+      ?.find((g) => g.claves.has(contenido.correccion));
     grupo?.personas.add(persona);
   }
   return new Map(
@@ -517,4 +523,31 @@ export const correccionesDeFicha = (
       })),
     ]),
   );
+};
+
+/**
+ * Si un cambio aceptado contradice lo que dice hoy el registro oficial de su emplazamiento, tal como
+ * sale de la fusión. Deja de contradecirlo cuando el registro se corrige: quita la compañía que la
+ * comunidad decía que no estaba, da de alta la que faltaba o pasa el emplazamiento a su sitio.
+ */
+export const contradiceAlRegistro = (
+  cambio: Cambio,
+  { posicion, estaciones }: Pick<Emplazamiento, "posicion" | "estaciones">,
+): boolean => {
+  switch (cambio.tipo) {
+    case "posicion":
+      return distanciaMetros(posicion, cambio.posicion) > DISTANCIA_MISMO_SITIO_M;
+    case "compania":
+      return (
+        cambio.esta !==
+        estaciones.some(
+          (e) =>
+            e.compania === cambio.compania &&
+            e.observaciones.some((o) => o.fuente === "registro-oficial"),
+        )
+      );
+    case "ya-no-existe":
+    case "falta":
+      return true;
+  }
 };

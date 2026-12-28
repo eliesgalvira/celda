@@ -142,6 +142,10 @@ const esperando = (ficha: FichaEnCola, ahora: number): boolean =>
  * lo que queda para la ejecución siguiente es lo que se leyó hace menos. Las que esperan tras un
  * fallo se quedan fuera hasta que pase su espera. Cada ficha sale una vez, aunque la cola la
  * traiga repetida.
+ *
+ * Las que fallaron la última vez van detrás de todas, y entre ellas, primero las que menos han
+ * fallado. Como no se leen, siguen siendo las más antiguas: delante se juntarían y sus fallos
+ * seguidos pararían las fichas sin haber pedido ninguna de las demás.
  */
 export const ordenarFichas = (
   cola: ReadonlyArray<FichaEnCola>,
@@ -152,6 +156,7 @@ export const ordenarFichas = (
     .filter((ficha) => !esperando(ficha, ahora))
     .toSorted(
       (a, b) =>
+        a.fallos - b.fallos ||
         Number(a.leidaEn !== null) - Number(b.leidaEn !== null) ||
         (a.leidaEn ?? 0) - (b.leidaEn ?? 0) ||
         a.orden - b.orden,
@@ -235,7 +240,8 @@ const PARAN_LAS_FICHAS: ReadonlySet<ErrorDeExtractor["_tag"]> = new Set([
 /** Lo que se apunta de una ficha que ha fallado. */
 export interface FalloDeFicha {
   readonly fallos: number;
-  readonly esperaHasta: number;
+  /** Hasta cuándo espera antes de volver a pedirse, o `null` si no espera. */
+  readonly esperaHasta: number | null;
   readonly motivo: string;
   /**
    * Si el registro dice que no tiene ficha de la estación base («Código de emplazamiento no
@@ -252,8 +258,8 @@ export interface FichaFallida {
   readonly motivo: string;
   /** Fallos seguidos de la ficha, contando este. */
   readonly intento: number;
-  /** Hasta cuándo espera antes de volver a pedirse, o `undefined` si no espera. */
-  readonly esperaHasta: number | undefined;
+  /** Hasta cuándo espera antes de volver a pedirse, o `null` si no espera. */
+  readonly esperaHasta: number | null;
 }
 
 /** Lo que necesita `leerFichasEnLaVentana`. */
@@ -311,8 +317,8 @@ const motivoDe = (fallo: ErrorDeExtractor): string =>
  */
 const describirFichaFallida = (f: FichaFallida): string =>
   `Ficha fallida, intento ${f.intento}: ${f.clave} (${f.url}): ${f.motivo}; ` +
-  (f.esperaHasta === undefined
-    ? "no espera: vuelve a la cola en la ejecución siguiente"
+  (f.esperaHasta === null
+    ? "no espera: vuelve al final de la cola en la ejecución siguiente"
     : `se vuelve a pedir desde ${fechaUtc(f.esperaHasta)}`);
 
 /**
@@ -324,10 +330,10 @@ const esperaHastaTras = (
   fallo: ErrorDeExtractor,
   fin: number,
   espera: Duration.Duration,
-): number | undefined =>
+): number | null =>
   fallo._tag === "RespuestaInesperada" || fallo._tag === "SinFichaEnElRegistro"
     ? fin + Duration.toMillis(espera)
-    : undefined;
+    : null;
 
 /**
  * Lee las fichas de la cola en orden, una cada `ritmo`, hasta que se acaba la cola o se cierra la
@@ -338,7 +344,7 @@ const esperaHastaTras = (
  * - Una ficha que no se puede leer (`RespuestaInesperada`) apunta su fallo y espera a la ronda
  *   siguiente (`espera`). Una que el registro no tiene (`SinFichaEnElRegistro`) espera igual, y
  *   además queda marcada como sin ficha en el registro. Una fuente que no responde ni tras los
- *   reintentos del cliente cuenta como fallo, pero no hace esperar a la ficha.
+ *   reintentos del cliente apunta también su fallo, pero no hace esperar a la ficha.
  * - Cada ficha que falla deja en el diario una línea de aviso con su clave, su URL, el motivo, el
  *   intento y cuándo se vuelve a pedir, y el resumen del final las nombra con su motivo.
  * - Una que el registro no tiene no cuenta para los fallos seguidos ni los corta: es lo que dice
@@ -420,16 +426,14 @@ export const leerFichasEnLaVentana = Effect.fn("Ingesta.fichasEnLaVentana")(func
       errores.push(`Ficha ${clave}: ${motivo}`);
       const intento = enCola.fallos + 1;
       const esperaHasta = esperaHastaTras(fallo, finAnterior, lectura.espera);
-      if (esperaHasta !== undefined) {
-        const apuntado: FalloDeFicha = {
-          fallos: intento,
-          esperaHasta,
-          motivo,
-          sinFichaEnRegistro: sinFicha ? lectura.inicio : undefined,
-        };
-        if (sinFicha) racha.push({ clave, fallo: apuntado });
-        else yield* lectura.fallar(clave, apuntado);
-      }
+      const apuntado: FalloDeFicha = {
+        fallos: intento,
+        esperaHasta,
+        motivo,
+        sinFichaEnRegistro: sinFicha ? lectura.inicio : undefined,
+      };
+      if (sinFicha) racha.push({ clave, fallo: apuntado });
+      else yield* lectura.fallar(clave, apuntado);
       const fallida: FichaFallida = { clave, url, motivo: motivoDe(fallo), intento, esperaHasta };
       fallidas.push(fallida);
       yield* Effect.logWarning(describirFichaFallida(fallida));

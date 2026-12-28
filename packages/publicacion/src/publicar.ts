@@ -32,6 +32,7 @@ import {
   generarResumen,
   leerResumen,
   type LoteNombrado,
+  selloDeManifiesto,
   selloDeVersion,
   situarEmplazamientos,
 } from "@celda/dominio/provincias";
@@ -198,6 +199,25 @@ const vigenteDelAlmacen = Effect.gen(function* () {
 });
 
 /**
+ * Cambia `vigente.json` a `nueva`, salvo que ya diga lo mismo o que otra publicación haya dejado
+ * una versión posterior mientras tanto: solo se avanza, nunca se retrocede. Es la única forma de
+ * cambiarla. Devuelve la versión que queda vigente y si la ha escrito.
+ */
+const avanzarVigente = (nueva: Vigente) =>
+  Effect.gen(function* () {
+    const almacen = yield* AlmacenDeFicheros;
+    const hay = Option.getOrUndefined(yield* vigenteDelAlmacen);
+    if (hay !== undefined && hay.fecha > nueva.fecha) {
+      return { vigente: hay.version, escrita: false };
+    }
+    if (hay?.fecha === nueva.fecha && hay.resumen === nueva.resumen) {
+      return { vigente: nueva.version, escrita: false };
+    }
+    yield* almacen.cambiarVigente(codificarVigente(nueva));
+    return { vigente: nueva.version, escrita: true };
+  });
+
+/**
  * Cuántas versiones anteriores a la vigente se quedan en el almacén (issue #14). Una pestaña que
  * lleva días abierta sigue leyendo las capas y las fichas de su versión; si ya no están, lee las
  * de la vigente y lo dice (ADR 0004).
@@ -248,15 +268,18 @@ export const retirarVersionesViejas = Effect.fn("Publicacion.retirarVersionesVie
   const viejas = new Set(anteriores.slice(VERSIONES_ANTERIORES));
   if (viejas.size === 0) return [];
   const deViejas = ficheros.filter((f) => viejas.has(selloDe(f) ?? ""));
-  const manifiestos = deViejas.filter((f) => f.startsWith("ficheros@"));
+  const manifiestos = deViejas.filter((f) => selloDeManifiesto(f) !== undefined);
   yield* Effect.forEach(deViejas.filter(esEntrada), almacen.borrar, {
     concurrency: A_LA_VEZ,
     discard: true,
   });
 
   const quedan = yield* Effect.forEach(
-    sellos.filter((s) => !viejas.has(s)),
-    (s) => listadosEn(`ficheros@${s}.json`),
+    ficheros.filter((f) => {
+      const suyo = selloDeManifiesto(f);
+      return suyo !== undefined && !viejas.has(suyo);
+    }),
+    listadosEn,
     { concurrency: A_LA_VEZ },
   );
   if (quedan.every((lista) => lista !== undefined)) {
@@ -272,7 +295,7 @@ export const retirarVersionesViejas = Effect.fn("Publicacion.retirarVersionesVie
     );
   }
   yield* Effect.forEach(
-    deViejas.filter((f) => !esEntrada(f) && !f.startsWith("ficheros@")),
+    deViejas.filter((f) => !esEntrada(f) && selloDeManifiesto(f) === undefined),
     almacen.borrar,
     { concurrency: A_LA_VEZ, discard: true },
   );
@@ -345,7 +368,8 @@ const fuentesDe = (zonas: ZonasDePublicacion): FuentesDeZonas => ({
  *    cada emplazamiento para abrir un enlace que no la lleva, y los puntos de toda España, que
  *    dibujan la vista de puntos (ADR 0028).
  * 5. Vuelve a comprobar la versión, guarda el manifiesto y el resumen, y registra la versión.
- * 6. Cambia `vigente.json`, salvo que otra publicación haya dejado ya una versión posterior.
+ * 6. Cambia `vigente.json`, salvo que otra publicación haya dejado ya una versión posterior
+ *    (`avanzarVigente`).
  * 7. Retira las versiones que sobran (`retirarVersionesViejas`), también si estaba al día.
  *
  * Ningún fichero se pisa con otro contenido, y la web no ve la versión nueva hasta el paso 6,
@@ -369,8 +393,8 @@ export const publicar = Effect.fn("Publicacion.publicar")(function* (
     if (previa.value.version === version) {
       const soloCobertura = yield* rehacerCobertura(previa.value, cobertura, zonas);
       if (soloCobertura !== undefined) {
-        yield* retirarTrasPublicar(version);
-        return soloCobertura;
+        yield* retirarTrasPublicar(soloCobertura.vigente);
+        return soloCobertura.publicada;
       }
     }
     if (previa.value.fecha > fecha) {
@@ -486,7 +510,7 @@ export const publicar = Effect.fn("Publicacion.publicar")(function* (
     version,
     compartidos.map((f) => f.fichero),
   );
-  const ficheroManifiesto = ficheroDeManifiesto(version);
+  const ficheroManifiesto = ficheroDeManifiesto(version, yield* huellaDe(manifiesto));
   yield* guardar(ficheroManifiesto, manifiesto);
   const resumen = yield* resumenNombrado(
     {
@@ -515,29 +539,16 @@ export const publicar = Effect.fn("Publicacion.publicar")(function* (
     ],
   });
 
-  // Otra publicación puede haber terminado mientras tanto: solo se avanza, nunca se retrocede.
-  const antes = yield* vigenteDelAlmacen;
-  if (
-    Option.isNone(antes) ||
-    antes.value.fecha < fecha ||
-    (antes.value.fecha === fecha && antes.value.resumen !== resumen.fichero)
-  ) {
-    yield* almacen.cambiarVigente(
-      codificarVigente({
-        version,
-        fecha,
-        emplazamientos: emplazamientos.length,
-        lotes: lotes.length,
-        resumen: resumen.fichero,
-        licencias: LICENCIAS,
-      }),
-    );
-    yield* Ref.update(escritos, (n) => n + 1);
-  }
-  // La vigente es esta o una posterior que ha dejado otra publicación.
-  yield* retirarTrasPublicar(
-    Option.isSome(antes) && antes.value.fecha > fecha ? antes.value.version : version,
-  );
+  const avance = yield* avanzarVigente({
+    version,
+    fecha,
+    emplazamientos: emplazamientos.length,
+    lotes: lotes.length,
+    resumen: resumen.fichero,
+    licencias: LICENCIAS,
+  });
+  if (avance.escrita) yield* Ref.update(escritos, (n) => n + 1);
+  yield* retirarTrasPublicar(avance.vigente);
 
   return {
     version,
@@ -588,23 +599,21 @@ const rehacerCobertura = Effect.fn("Publicacion.rehacerCobertura")(function* (
     zonas,
   );
   const igual = resumen.fichero === vigente.resumen;
-  if (!igual) {
-    yield* almacen.guardar(resumen.fichero, resumen.contenido);
-    yield* almacen.cambiarVigente(
-      codificarVigente({ ...vigente, resumen: resumen.fichero, licencias: LICENCIAS }),
-    );
-  }
+  if (!igual) yield* almacen.guardar(resumen.fichero, resumen.contenido);
+  const avance = igual
+    ? { vigente: vigente.version, escrita: false }
+    : yield* avanzarVigente({ ...vigente, resumen: resumen.fichero, licencias: LICENCIAS });
   const publicada: Publicada = {
     version: vigente.version,
     tipo: igual ? "al-dia" : "barrido",
     emplazamientos: vigente.emplazamientos,
     lotes: vigente.lotes,
-    escritos: igual ? 0 : 2,
+    escritos: igual ? 0 : avance.escrita ? 2 : 1,
     bytesCapa: igual ? 0 : bytesDe(resumen.contenido),
     bytesLoteMayor: 0,
     bytesFichas: 0,
   };
-  return publicada;
+  return { publicada, vigente: avance.vigente };
 });
 
 /** Texto de un fallo de la publicación para el registro. */

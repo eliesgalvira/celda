@@ -140,7 +140,7 @@ describe("cambio masivo en el registro (ADR 0027)", () => {
       ),
   );
 
-  it.effect("cerrar un barrido al que le falta más de lo normal no cuenta ninguna ausencia", () =>
+  it.effect("un barrido al que le falta más de lo normal no pasa la comprobación del cierre", () =>
     conEntorno((entorno) =>
       Effect.gen(function* () {
         const grabadas = yield* fichasGrabadas;
@@ -163,10 +163,7 @@ describe("cambio masivo en el registro (ADR 0027)", () => {
               NOCHE + DIA,
             );
             return yield* Effect.flip(
-              base.cerrarBarrido(abierto.barrido, NOCHE + DIA, NOCHE + DIA, {
-                fraccion: 0.2,
-                minimo: 5,
-              }),
+              base.comprobarCierre(abierto.barrido, { fraccion: 0.2, minimo: 5 }),
             );
           }),
         );
@@ -227,7 +224,7 @@ describe("cambio masivo en el registro (ADR 0027)", () => {
             proceso: CON_LIMITE,
             envolverBase: (base) => ({
               ...base,
-              cerrarBarrido: () =>
+              comprobarCierre: () =>
                 Effect.fail(
                   new CambioMasivo({
                     donde: "zona cataluna",

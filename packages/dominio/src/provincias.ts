@@ -55,8 +55,9 @@ import { FuenteDePoblacion } from "./poblacion.ts";
  *   de los datos puede publicarse otra vez con otra cobertura (otra fecha de barrido).
  * - Las capas de provincia y los lotes de fichas se nombran por su contenido y no llevan la
  *   versión dentro: una provincia sin cambios reutiliza los ficheros de la versión anterior.
- * - El manifiesto de una versión lista sus capas y sus lotes. La web no lo lee; sirve para retirar
- *   versiones viejas sin borrar lo que comparten con las que se quedan.
+ * - El manifiesto de una versión lista sus capas y sus lotes, y lleva también su huella en el
+ *   nombre: los mismos datos dan otros ficheros con otro formato. La web no lo lee; sirve para
+ *   montar una versión y para retirar las viejas sin borrar lo que comparten con las que se quedan.
  */
 export const FORMATO_PROVINCIAS = 8;
 
@@ -73,9 +74,16 @@ export const selloDeVersion = (version: string): string =>
 export const ficheroDeResumen = (version: string, huella: string): string =>
   `resumen@${selloDeVersion(version)}.${huella.slice(0, LARGO_HUELLA)}.json`;
 
-/** El manifiesto de una versión: `ficheros@2026-09-26T02:15:03Z.json`. */
-export const ficheroDeManifiesto = (version: string): string =>
-  `ficheros@${selloDeVersion(version)}.json`;
+/** Un manifiesto de una versión: `ficheros@2026-09-26T02:15:03Z.<huella>.json`. */
+export const ficheroDeManifiesto = (version: string, huella: string): string =>
+  `ficheros@${selloDeVersion(version)}.${huella.slice(0, LARGO_HUELLA)}.json`;
+
+/**
+ * El sello de la versión de un manifiesto por su nombre, o `undefined` si no es uno. Los de antes de
+ * llevar huella, `ficheros@<sello>.json`, siguen en el almacén y valen igual.
+ */
+export const selloDeManifiesto = (fichero: string): string | undefined =>
+  /^ficheros@(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)(?:\.[0-9a-f]+)?\.json$/u.exec(fichero)?.[1];
 
 /** La capa de una provincia: `provincias/08/<huella>.json`. */
 export const ficheroDeCapaDeProvincia = (provincia: string, huella: string): string =>

@@ -23,6 +23,7 @@ import {
   ficheroDeLoteDeProvincia,
   ficheroDeManifiesto,
   ficheroDeResumen,
+  selloDeManifiesto,
   FORMATO_PROVINCIAS,
   type FuentesDeZonas,
   ficheroDeIndiceDeClaves,
@@ -687,7 +688,13 @@ describe("resumen nacional", () => {
       ficheroDeResumen(VERSION, "0123456789abcdef9999"),
       "resumen@2026-09-26T02:15:03Z.0123456789abcdef.json",
     );
-    assert.strictEqual(ficheroDeManifiesto(VERSION), "ficheros@2026-09-26T02:15:03Z.json");
+    const manifiesto = ficheroDeManifiesto(VERSION, "0123456789abcdef9999");
+    assert.strictEqual(manifiesto, "ficheros@2026-09-26T02:15:03Z.0123456789abcdef.json");
+    // También los que ya están en el almacén, de antes de llevar huella.
+    for (const fichero of [manifiesto, "ficheros@2026-09-26T02:15:03Z.json"]) {
+      assert.strictEqual(selloDeManifiesto(fichero), "2026-09-26T02:15:03Z");
+    }
+    assert.isUndefined(selloDeManifiesto(ficheroDeResumen(VERSION, "0123456789abcdef9999")));
   });
 });
 
