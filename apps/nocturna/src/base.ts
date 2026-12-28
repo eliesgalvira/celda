@@ -591,8 +591,11 @@ export class BaseNocturna extends Context.Service<
      * las que esperan a esta hora.
      */
     readonly resumen: Effect.Effect<Resumen>;
-    /** Una copia coherente de la base en `destino`, que no puede existir (`VACUUM INTO`). */
-    readonly copiar: (destino: string) => Effect.Effect<void>;
+    /**
+     * Una copia coherente de la base en `destino`, que no puede existir (`VACUUM INTO`). Si falla o
+     * se corta, puede dejar ahí una copia a medias.
+     */
+    readonly copiar: (destino: string) => Effect.Effect<void, SqlError.SqlError>;
     /**
      * La hora de aceptación de la última aportación aceptada que tiene la base, o `null` si no
      * tiene ninguna: la noche sigue leyendo el buzón desde ahí.
@@ -1491,7 +1494,7 @@ export const baseNocturna = (opciones: OpcionesBase) =>
 
         copiar: Effect.fn("BaseNocturna.copiar")(function* (destino) {
           yield* sql`VACUUM INTO ${destino}`;
-        }, Effect.orDie),
+        }),
 
         ultimaAceptada: Effect.map(
           Effect.flatMap(

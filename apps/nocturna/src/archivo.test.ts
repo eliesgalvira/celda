@@ -55,6 +55,12 @@ const tablasDelArchivo = (fichero: string) =>
     };
   }).pipe(Effect.provide(SqliteClient.layer({ filename: fichero })));
 
+/** Toca un archivo o un paquete por debajo del programa. */
+const conSql = <A, E>(fichero: string, hacer: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+  Effect.flatMap(SqlClient.SqlClient, hacer).pipe(
+    Effect.provide(SqliteClient.layer({ filename: fichero, disableWAL: true })),
+  );
+
 /**
  * Un R2 de prueba para los paquetes del archivo: los guarda en memoria, apunta cada subida que se
  * le pide y puede no contestar, o caerse tras `cupo` subidas.
@@ -270,6 +276,146 @@ describe("archivo de páginas del registro (ADR 0027)", () => {
           Effect.flip(restaurarArchivo(carpeta)),
         );
         assert.strictEqual(fallo._tag, "PaqueteIncompatible");
+      }),
+    ),
+  );
+
+  it.effect("no mezcla los paquetes de dos archivos, que numeran sus filas igual", () =>
+    conEntorno((entorno) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const carpeta = (nombre: string) => path.join(entorno.copias, nombre);
+        /** Un archivo con dos noches, y el paquete de cada una en su carpeta. */
+        const archivoCon = (nombre: string, letra: string) =>
+          conArchivo(
+            path.join(path.dirname(entorno.archivo), `${nombre}.sqlite`),
+            Effect.gen(function* () {
+              const archivo = yield* ArchivoNocturno;
+              const rutas: Array<string> = [];
+              for (const noche of [1, 2]) {
+                yield* archivar(pagina(`https://registro/${letra}${noche}`, `${letra}${noche}`));
+                rutas.push(...((yield* archivo.empaquetar(carpeta(nombre)))?.rutas ?? []));
+                yield* TestClock.adjust(DIA);
+              }
+              return rutas;
+            }),
+          );
+        yield* TestClock.setTime(NOCHE);
+        // El archivo de antes se pierde y el siguiente empieza a numerar otra vez desde 1.
+        const [primero = "", segundo = ""] = yield* archivoCon("perdido", "P");
+        const [otroPrimero = ""] = yield* archivoCon("nuevo", "N");
+        let intento = 0;
+        // En cualquier orden, y también si falta el paquete del perdido con los mismos números.
+        for (const [antes, despues] of [
+          [primero, otroPrimero],
+          [otroPrimero, primero],
+          [segundo, otroPrimero],
+          [otroPrimero, segundo],
+        ] as const) {
+          intento += 1;
+          const fichero = path.join(path.dirname(entorno.archivo), `restaurado-${intento}.sqlite`);
+          yield* conArchivo(
+            fichero,
+            Effect.gen(function* () {
+              const archivo = yield* ArchivoNocturno;
+              yield* archivo.restaurar(antes);
+              const solo = yield* archivo.resumen;
+              const fallo = yield* Effect.flip(archivo.restaurar(despues));
+              assert.strictEqual(fallo._tag, "PaqueteIncompatible");
+              assert.deepStrictEqual(yield* archivo.resumen, solo);
+            }),
+          );
+        }
+        // Los de antes no dicen de qué archivo son, pero sus filas chocan.
+        for (const paquete of [primero, otroPrimero]) {
+          yield* conSql(paquete, (sql) => sql`PRAGMA application_id = 0`);
+        }
+        yield* conArchivo(
+          path.join(path.dirname(entorno.archivo), "restaurado-de-antes.sqlite"),
+          Effect.gen(function* () {
+            const archivo = yield* ArchivoNocturno;
+            yield* archivo.restaurar(primero);
+            const fallo = yield* Effect.flip(archivo.restaurar(otroPrimero));
+            assert.strictEqual(fallo._tag, "PaqueteIncompatible");
+          }),
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "rehace el archivo con paquetes que se solapan porque la noche se cortó sin apuntarlos",
+    () =>
+      conEntorno((entorno) =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const carpeta = path.join(entorno.copias, "archivo");
+          /** Archiva unas fichas y saca sus paquetes, y devuelve cuántos. */
+          const sacar = (desde: number, hasta: number) =>
+            conArchivo(
+              entorno.archivo,
+              Effect.gen(function* () {
+                for (let numero = desde; numero < hasta; numero++)
+                  yield* archivar(fichaQueOcupa(numero));
+                return (yield* (yield* ArchivoNocturno).empaquetar(carpeta))?.rutas.length ?? 0;
+              }),
+              512 * 1024,
+            );
+          yield* TestClock.setTime(NOCHE);
+          yield* sacar(0, 40);
+          yield* conSql(entorno.archivo, (sql) => sql`DELETE FROM paquetes`);
+          yield* TestClock.adjust(DIA);
+          // El reparto de la noche siguiente es otro: su primer paquete solo lleva contenidos.
+          assert.isAbove(yield* sacar(40, 300), 1);
+          const otro = path.join(path.dirname(entorno.archivo), "restaurado.sqlite");
+          yield* conArchivo(otro, restaurarArchivo(carpeta));
+          assert.deepStrictEqual(
+            yield* tablasDelArchivo(otro),
+            yield* tablasDelArchivo(entorno.archivo),
+          );
+        }),
+      ),
+  );
+
+  it.effect("un paquete que quedó debajo del disco sin montar se vuelve a sacar y se sube", () =>
+    conEntorno((entorno) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const carpeta = path.join(entorno.copias, "archivo");
+        const r2 = yield* archivoEnR2DePrueba;
+        const unaCopia = (letra: string) =>
+          conArchivo(
+            entorno.archivo,
+            Effect.andThen(
+              archivar(pagina(`https://registro/${letra}`, letra)),
+              copiarArchivo(carpeta),
+            ),
+          ).pipe(Effect.provide(r2.capa));
+        yield* TestClock.setTime(NOCHE);
+        yield* unaCopia("A");
+        // Sin el disco ni R2, el paquete va a la carpeta de debajo, que el disco tapa al volver.
+        yield* TestClock.adjust(DIA);
+        yield* Ref.set(r2.caido, true);
+        const tapado = (yield* unaCopia("B"))?.paquetes?.rutas[0] ?? "";
+        yield* fs.remove(tapado);
+        yield* Ref.set(r2.caido, false);
+        yield* TestClock.adjust(DIA);
+        yield* unaCopia("C");
+
+        const bajados = path.join(path.dirname(entorno.archivo), "bajados");
+        yield* fs.makeDirectory(bajados);
+        const enR2 = yield* r2.guardados;
+        assert.lengthOf([...enR2.keys()], 3);
+        for (const [nombre, contenido] of enR2) {
+          yield* fs.writeFile(path.join(bajados, nombre), contenido);
+        }
+        const otro = path.join(path.dirname(entorno.archivo), "restaurado.sqlite");
+        yield* conArchivo(otro, restaurarArchivo(bajados));
+        assert.deepStrictEqual(
+          yield* tablasDelArchivo(otro),
+          yield* tablasDelArchivo(entorno.archivo),
+        );
       }),
     ),
   );
@@ -713,6 +859,11 @@ describe("archivo de páginas del registro (ADR 0027)", () => {
               const [ruta = ""] = hechos?.rutas ?? [];
               const nombre = path.basename(ruta).replace(/-001\.sqlite$/u, ".sqlite");
               yield* fs.rename(ruta, path.join(carpeta, nombre));
+              yield* conSql(
+                entorno.archivo,
+                (sql) =>
+                  sql`UPDATE paquetes SET nombre = ${nombre} WHERE nombre = ${path.basename(ruta)}`,
+              );
               return nombre;
             });
           yield* TestClock.setTime(NOCHE);
@@ -757,17 +908,21 @@ describe("archivo de páginas del registro (ADR 0027)", () => {
           );
 
           // Con lo que hay en R2, el paquete de antes y los partidos, se rehace el mismo archivo.
-          const bajados = path.join(path.dirname(entorno.archivo), "bajados");
-          yield* fs.makeDirectory(bajados);
-          for (const [nombre, contenido] of yield* r2.guardados) {
-            yield* fs.writeFile(path.join(bajados, nombre), contenido);
-          }
-          const otro = path.join(path.dirname(entorno.archivo), "restaurado.sqlite");
-          yield* conArchivo(otro, restaurarArchivo(bajados));
-          assert.deepStrictEqual(
-            yield* tablasDelArchivo(otro),
-            yield* tablasDelArchivo(entorno.archivo),
-          );
+          const seRehace = (deR2: typeof r2, nombre: string) =>
+            Effect.gen(function* () {
+              const bajados = path.join(path.dirname(entorno.archivo), nombre);
+              yield* fs.makeDirectory(bajados);
+              for (const [paquete, contenido] of yield* deR2.guardados) {
+                yield* fs.writeFile(path.join(bajados, paquete), contenido);
+              }
+              const otro = `${bajados}.sqlite`;
+              yield* conArchivo(otro, restaurarArchivo(bajados));
+              assert.deepStrictEqual(
+                yield* tablasDelArchivo(otro),
+                yield* tablasDelArchivo(entorno.archivo),
+              );
+            });
+          yield* seRehace(r2, "restaurado");
           // Y también con los de la carpeta de copias, donde el grande ya no está.
           const otroMas = path.join(path.dirname(entorno.archivo), "restaurado-2.sqlite");
           yield* conArchivo(otroMas, restaurarArchivo(carpeta));
@@ -784,6 +939,24 @@ describe("archivo de páginas del registro (ADR 0027)", () => {
             paquetes: undefined,
             enR2: { tipo: "subido", paquetes: [] },
           });
+
+          // Si se partió debajo del disco sin montar y la subida se cortó, al volver el disco no
+          // están ni el entero ni las partes que faltan en R2: vuelven a salir, y suben solo esas.
+          const cortado = yield* archivoEnR2DePrueba;
+          yield* Ref.set(cortado.cupo, 2);
+          const subir = conArchivo(entorno.archivo, copiarArchivo(carpeta), tamano).pipe(
+            Effect.provide(cortado.capa),
+          );
+          assert.strictEqual((yield* subir)?.enR2.tipo, "fallido");
+          assert.deepStrictEqual([...(yield* cortado.guardados).keys()], [pequeno, partes[0]]);
+          yield* fs.remove(carpeta, { recursive: true });
+          yield* Ref.set(cortado.cupo, Number.POSITIVE_INFINITY);
+          assert.strictEqual((yield* subir)?.enR2.tipo, "subido");
+          assert.sameMembers(
+            [...(yield* cortado.guardados).keys()],
+            [...(yield* r2.guardados).keys()],
+          );
+          yield* seRehace(cortado, "restaurado-3");
         }),
       ),
   );
