@@ -209,7 +209,7 @@ export const describirResumen = (fichero: string, resumen: Resumen, turno?: Turn
     ),
     `Emplazamientos: ${resumen.emplazamientos}` +
       (resumen.version === null ? "" : `; versión de los datos ${versionDeCapa(resumen.version)}`),
-    `Última versión publicada: ${resumen.publicada ?? "ninguna"}`,
+    `Última versión publicada: ${resumen.publicada?.version ?? "ninguna"}`,
     resumen.ultimoIntento === undefined
       ? "Último intento de publicar: ninguno"
       : `Último intento de publicar: ${fecha(resumen.ultimoIntento.fecha)}, ` +

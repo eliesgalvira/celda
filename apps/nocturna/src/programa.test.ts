@@ -21,6 +21,8 @@ import {
   AlmacenDeFicheros,
   AlmacenNoDisponible,
 } from "@celda/publicacion/almacen";
+import { Produccion } from "@celda/publicacion/despliegue";
+import { VercelNoDisponible } from "@celda/publicacion/vercel";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -31,6 +33,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -40,7 +43,7 @@ import { BaseNocturna } from "./base.ts";
 import { CALENDARIO } from "./calendario.ts";
 import { configuracion, COPIAS_CONSERVADAS } from "./configuracion.ts";
 import { describirResumen } from "./estado.ts";
-import { estado } from "./programa.ts";
+import { comprobarNoche, estado } from "./programa.ts";
 import {
   conBase,
   conEntorno,
@@ -549,7 +552,7 @@ describe("ingesta nocturna (base SQLite, almacén en carpeta, registro oficial g
           const hecha = yield* hastaQueAcabe(fibra);
           assert.strictEqual(hecha.publicacion.tipo, "publicada");
           const final = yield* resumenDe(entorno);
-          assert.strictEqual(final.publicada, VERSION);
+          assert.strictEqual(final.publicada?.version, VERSION);
           assert.isAtLeast(final.ultimoIntento?.fecha ?? 0, NOCHE + HORA);
           assert.isBelow(final.ultimoIntento?.fecha ?? 0, NOCHE + HORA + 10 * 60_000);
           const registro = final.fuentes.find((f) => f.fuente === "registro-oficial");
@@ -703,6 +706,51 @@ describe("ingesta nocturna (base SQLite, almacén en carpeta, registro oficial g
           );
         }),
       ),
+  );
+
+  it.effect("una versión que nadie despliega hace fallar la orden dos días después", () =>
+    conEntorno((entorno) =>
+      Effect.gen(function* () {
+        const grabada = yield* muestraCampusNord;
+        /** Una ejecución con producción sirviendo `vigente`, o sin contestar si no se le da. */
+        const conProduccion = (vigente?: string) =>
+          unaNoche(entorno, registroOficial(grabada), {
+            produccion: Layer.succeed(
+              Produccion,
+              Produccion.of({
+                leer: () =>
+                  Effect.andThen(
+                    Effect.yieldNow,
+                    vigente === undefined
+                      ? Effect.fail(new VercelNoDisponible({ motivo: "Vercel no contesta" }))
+                      : Effect.succeed(Option.some(vigente)),
+                  ),
+              }),
+            ),
+          });
+        yield* TestClock.setTime(NOCHE);
+        yield* conProduccion("");
+        const publicado = (yield* contenidoDe(entorno.almacen)).get(FICHERO_VIGENTE) ?? "";
+        const vieja = publicado.replaceAll(VERSION, versionDeCapa(NOCHE - DIA));
+        const nueva = publicado.replaceAll(VERSION, versionDeCapa(NOCHE + DIA));
+
+        // Al día siguiente puede que el despliegue diario aún no haya pasado.
+        yield* TestClock.adjust(DIA);
+        yield* comprobarNoche(yield* conProduccion(vieja));
+        yield* TestClock.adjust(DIA);
+        const atrasada = yield* conProduccion(vieja);
+        assert.isDefined(atrasada.copia);
+        const fallo = yield* Effect.flip(comprobarNoche(atrasada));
+        assert.strictEqual(fallo._tag, "SinDesplegar");
+        assert.include(fallo.message, VERSION);
+
+        // Desplegada, adelantada a una base repuesta de una copia, o sin saberlo porque producción
+        // no contesta, la orden acaba bien.
+        yield* comprobarNoche(yield* conProduccion(publicado));
+        yield* comprobarNoche(yield* conProduccion(nueva));
+        yield* comprobarNoche(yield* conProduccion());
+      }),
+    ),
   );
 
   it.effect("la configuración trae los valores de producción y se cambia desde fuera", () =>

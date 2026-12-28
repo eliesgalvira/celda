@@ -337,7 +337,14 @@ Despliega un flujo de GitHub Actions, `.github/workflows/celda-despliegue.yml`, 
 - **La web.** La huella de lo que construye `pnpm run build` en `apps/web/dist`, junto con `vercel.json` y `scripts/vercel.sh`, no es la que sirve producción en `/despliegue.json`. No cuentan `dist/capas` ni `dist/despliegue.json`. Un cambio en la documentación, la ingesta, Nix, una prueba o un comentario no despliega si no cambia lo construido.
 - **Los datos.** Producción no sirve, byte a byte, el `vigente.json` de R2 y los manifiestos de la vigente y de las anteriores que montaría un build nuevo. Una versión nueva o un barrido nuevo con los mismos datos, que trae otro resumen nacional, cambian la señal. El baremo de exposición que calcula el build no hace falta compararlo: sale de los lotes de esos manifiestos, y su formato va en el nombre con que lo pide la web (ADR 0030).
 
-Una señal que no se puede saber, porque producción no tiene `/despliegue.json`, R2 o Vercel no contestan o faltan las variables de R2, cuenta como un cambio. El flujo mira las dos señales cada día a las 08:00 UTC, así que una versión nueva se despliega sola como mucho un día después, y también tras la integración continua en verde de un push a `main`. «Run workflow» despliega siempre, para lo que no ve ninguna señal, como un cambio en las variables del proyecto de Vercel.
+Una señal que no se puede saber, porque producción no tiene `/despliegue.json`, R2 o Vercel no contestan o faltan las variables de R2, cuenta como un cambio. El flujo mira las dos señales cada día a las 08:00 UTC, así que una versión nueva se despliega sola como mucho un día después, y también tras la integración continua en verde de un push a `main`. Las dos veces mira el último commit de `main` con la integración continua en verde. «Run workflow» despliega siempre, y la punta de `main` aunque no esté en verde, para lo que no ve ninguna señal, como un cambio en las variables del proyecto de Vercel.
+
+GitHub suspende el `schedule` de un repositorio público tras 60 días sin actividad, y entonces nadie despliega lo que publica la ingesta. Por eso cada ejecución de `noche` compara, antes de publicar, la última versión que publicó con la que sirve `CELDA_ALMACEN_ORIGEN`. Si lleva más de dos días publicada y producción no la sirve, hace todo su trabajo y acaba con `SinDesplegar`, que deja el servicio de systemd fallido. Para reactivar el flujo:
+
+```sh
+gh workflow enable celda-despliegue.yml
+gh workflow run celda-despliegue.yml
+```
 
 La huella solo depende del commit, así que el flujo la calcula una vez por commit con la orden `huella-web`, tras `pnpm run build`, y la guarda en la caché de GitHub Actions con la clave `celda-web-huella-1-<commit>`. Las demás ejecuciones del mismo commit, como la de cada día cuando nadie ha empujado, la leen de ahí y no construyen la web. Lo desplegado nunca se guarda, y se lee siempre de producción, así que si un despliegue falla, la ejecución siguiente vuelve a ver que producción va atrás y despliega otra vez.
 

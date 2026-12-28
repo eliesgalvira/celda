@@ -1,5 +1,5 @@
-# Despliegue de Celda en Vercel (ADR 0018, «Cómo quedó el despliegue»). Sube el código de `main`,
-# y Vercel construye la web y monta las capas desde el cubo privado de R2.
+# Despliegue de Celda en Vercel (ADR 0018, «Cómo quedó el despliegue»). Sube el último commit de
+# `main` con la integración continua («Celda») en verde, y Vercel construye la web y monta las capas desde el cubo privado de R2.
 #
 # Lo lanza GitHub y no la máquina de la ingesta. Así esa máquina no guarda ninguna clave de Vercel
 # ni de GitHub, y Vercel no se conecta al repositorio.
@@ -21,9 +21,12 @@
 # Se mira en tres casos:
 # - cada día a las 08:00 UTC, así que una versión nueva de R2 se despliega como mucho un día
 #   después de publicarse;
-# - en cuanto la integración continua («Celda») sale en verde tras un push a `main`, con el
-#   commit exacto que ha pasado;
-# - a mano, con «Run workflow», que despliega siempre.
+# - en cuanto la integración continua sale en verde tras un push a `main`;
+# - a mano, con «Run workflow», que despliega siempre, y la punta de `main` aunque no esté en verde.
+#
+# GitHub suspende `schedule` tras 60 días sin actividad en un repositorio público. La ingesta
+# comprueba en cada ejecución que producción sirve lo que publicó, y falla si no. Se reactiva con
+# `gh workflow enable celda-despliegue.yml`.
 name: Celda despliegue
 
 on:
@@ -37,6 +40,8 @@ on:
 
 permissions:
   contents: read
+  # Para saber qué commits han pasado la integración continua.
+  actions: read
 
 concurrency:
   group: celda-despliegue
@@ -55,27 +60,30 @@ jobs:
       desplegar: ${{ steps.decision.outputs.desplegar }}
       despliegue: ${{ steps.decision.outputs.despliegue }}
     steps:
-      # Si dos pushes seguidos acaban la integración continua en otro orden, el más viejo no
-      # puede pisar al nuevo, porque tras la integración continua solo se mira la punta de la rama.
-      # El trabajo de despliegue sube luego este mismo commit.
+      # GitHub da las ejecuciones de la más nueva a la más vieja, así que si dos pushes seguidos
+      # acaban la integración continua en otro orden, el más viejo no pisa al nuevo. El trabajo de
+      # despliegue sube luego este mismo commit.
       - name: Elegir el commit de main
         id: commit
         env:
           GH_TOKEN: ${{ github.token }}
-          PROBADO: ${{ github.event.workflow_run.head_sha }}
         run: |
-          punta=$(gh api "repos/${GITHUB_REPOSITORY}/branches/main" --jq .commit.sha)
-          if [ -n "$PROBADO" ] && [ "$PROBADO" != "$punta" ]; then
-            echo "main ya va por $punta; no se despliega $PROBADO."
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            commit=$(gh api "repos/${GITHUB_REPOSITORY}/branches/main" --jq .commit.sha)
           else
-            echo "Se mira $punta, la punta de main."
-            echo "commit=$punta" >> "$GITHUB_OUTPUT"
+            commit=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/celda.yml/runs?branch=main&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // empty')
           fi
+          if [ -z "$commit" ]; then
+            echo "::error::Ningún commit de main tiene la integración continua en verde."
+            exit 1
+          fi
+          echo "Se mira $commit."
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
 
       # Se copia el repositorio entero, como en la integración continua, porque Nix lee el flake de
       # los objetos de git y una copia parcial (`sparse-checkout`) no trae el resto de ficheros.
       - uses: actions/checkout@v7
-        if: steps.commit.outputs.commit != ''
         with:
           ref: ${{ steps.commit.outputs.commit }}
           persist-credentials: false
@@ -83,14 +91,12 @@ jobs:
       # La huella de la web es función del commit. El `2` cambia si cambia la forma de calcularla.
       - name: Huella de la web ya calculada
         id: memoria
-        if: steps.commit.outputs.commit != ''
         uses: actions/cache/restore@v6
         with:
           path: huella-web
           key: celda-web-huella-2-${{ steps.commit.outputs.commit }}
 
       - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
-        if: steps.commit.outputs.commit != ''
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes pipe-operators
@@ -98,7 +104,7 @@ jobs:
       # Esto y los dos pasos siguientes solo corren en la primera ejecución que mira el commit, o
       # si la caché ha perdido su huella.
       - name: Caché del almacén de pnpm
-        if: steps.commit.outputs.commit != '' && steps.memoria.outputs.cache-hit != 'true'
+        if: steps.memoria.outputs.cache-hit != 'true'
         uses: actions/cache@v6
         with:
           path: ~/.local/share/pnpm/store
@@ -106,14 +112,14 @@ jobs:
           restore-keys: pnpm-${{ runner.os }}-
 
       - name: Construir la web y calcular su huella
-        if: steps.commit.outputs.commit != '' && steps.memoria.outputs.cache-hit != 'true'
+        if: steps.memoria.outputs.cache-hit != 'true'
         run: |
           nix develop --command pnpm install --frozen-lockfile
           nix develop --command pnpm run build
           nix run .#celda-nocturna -- huella-web "$PWD/apps/web" "$GITHUB_WORKSPACE/huella-web"
 
       - name: Guardar la huella de la web
-        if: steps.commit.outputs.commit != '' && steps.memoria.outputs.cache-hit != 'true'
+        if: steps.memoria.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: huella-web
@@ -123,7 +129,6 @@ jobs:
       # la web.
       - name: Decidir si se despliega
         id: decision
-        if: steps.commit.outputs.commit != ''
         env:
           CELDA_SITIO: https://celda.elies.site
           CELDA_R2_CUENTA: ${{ secrets.CELDA_R2_CUENTA }}

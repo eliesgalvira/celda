@@ -597,8 +597,8 @@ export interface Resumen {
   readonly emplazamientos: number;
   /** Fecha de la versión de los datos, o `null` sin emplazamientos. */
   readonly version: number | null;
-  /** La última versión registrada como publicada. */
-  readonly publicada: string | undefined;
+  /** La última versión registrada como publicada, y cuándo se publicó. */
+  readonly publicada: { readonly version: string; readonly publicadaEn: number } | undefined;
   readonly ultimoIntento: IntentoDePublicacion | undefined;
 }
 
@@ -1525,12 +1525,13 @@ export const baseNocturna = (opciones: OpcionesBase) =>
           );
           const [publicada] = yield* sql<{
             readonly version: string;
-          }>`SELECT version FROM versiones ORDER BY fecha DESC LIMIT 1`;
+            readonly publicadaEn: number;
+          }>`SELECT version, publicada_en AS "publicadaEn" FROM versiones ORDER BY fecha DESC LIMIT 1`;
           const resumen: Resumen = {
             fuentes,
             emplazamientos: yield* cuenta(sql`SELECT count(*) AS n FROM emplazamientos`),
             version: yield* versionDeLosDatos,
-            publicada: publicada?.version,
+            publicada,
             ultimoIntento: intento,
           };
           return resumen;

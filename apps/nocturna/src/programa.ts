@@ -12,6 +12,7 @@ import {
 import type { ExtractorPorCajas } from "@celda/ingesta/extractor";
 import { pendientesPorZona, PublicacionAMitad, resumirCola } from "@celda/ingesta/fichas";
 import { AlmacenDeCopias, type AlmacenDeFicheros } from "@celda/publicacion/almacen";
+import { Produccion, versionEnProduccion } from "@celda/publicacion/despliegue";
 import {
   DatosPublicables,
   describirFallo,
@@ -156,6 +157,8 @@ export interface Noche {
   readonly copiaEnR2: CopiaEnR2;
   /** Lo que ha hecho la copia del archivo de páginas, o `undefined` sin archivo. */
   readonly archivo: CopiaDelArchivo | undefined;
+  /** La versión publicada antes de esta ejecución que producción aún no sirve (`SinDesplegar`). */
+  readonly sinDesplegar: string | undefined;
 }
 
 /** La carpeta de los paquetes del archivo de páginas, dentro de la de copias (ADR 0027). */
@@ -305,6 +308,42 @@ const publicarYApuntar = Effect.fn("Nocturna.publicar")(function* (
   return intento;
 });
 
+/**
+ * Cuánto puede tardar producción en servir una versión publicada. El flujo de despliegue de GitHub
+ * mira cada día, así que dos días dejan sitio para un despliegue que falla y se repite.
+ */
+const PLAZO_DEL_DESPLIEGUE = Duration.days(2);
+
+/**
+ * La versión que se publicó en R2 hace más de `PLAZO_DEL_DESPLIEGUE` y que producción sigue sin
+ * servir, o `undefined`. GitHub suspende el flujo de despliegue tras 60 días sin actividad en el
+ * repositorio, y la ingesta es lo único que corre fuera de GitHub y lo puede ver (ADR 0018). Si
+ * producción no contesta, no se sabe, y solo lo dice el diario.
+ */
+const versionSinDesplegar = Effect.gen(function* () {
+  const produccion = yield* Effect.serviceOption(Produccion);
+  const { publicada } = yield* (yield* BaseNocturna).resumen;
+  if (Option.isNone(produccion) || publicada === undefined) return undefined;
+  const haceCuanto = (yield* Clock.currentTimeMillis) - publicada.publicadaEn;
+  if (haceCuanto < Duration.toMillis(PLAZO_DEL_DESPLIEGUE)) return undefined;
+  const servida = yield* versionEnProduccion.pipe(
+    Effect.provideService(Produccion, produccion.value),
+  );
+  // La versión lleva su fecha en ISO. Una base repuesta de una copia va por detrás de producción.
+  if (Option.exists(servida, (version) => version >= publicada.version)) return undefined;
+  yield* Effect.logError(
+    `Producción no sirve ${publicada.version}, publicada hace más de dos días`,
+  );
+  return publicada.version;
+}).pipe(
+  Effect.catchTag("VercelNoDisponible", (error) =>
+    Effect.as(
+      Effect.logWarning(`No se sabe qué versión sirve producción: ${error.motivo}`),
+      undefined,
+    ),
+  ),
+);
+
 /** Una ejecución con el extractor que da `capa`, construido para ella sola. */
 const ejecutarCon = <I, A, E, R>(capa: Layer.Layer<I>, ejecucion: Effect.Effect<A, E, R>) =>
   Effect.scoped(
@@ -448,6 +487,7 @@ export const describirLoQueQueda = (
  * cuadro que no llegó a guardarse.
  */
 export const noche = Effect.fn("Nocturna.noche")(function* (opciones: OpcionesNoche) {
+  const sinDesplegar = yield* versionSinDesplegar;
   const extractores = yield* Extractores;
   const comunidad = Option.isSome(extractores.comunidad)
     ? [yield* recogerAceptadas(extractores.comunidad.value)]
@@ -518,6 +558,7 @@ export const noche = Effect.fn("Nocturna.noche")(function* (opciones: OpcionesNo
     copia,
     copiaEnR2,
     archivo,
+    sinDesplegar,
   };
   return hecha;
 });
@@ -535,11 +576,31 @@ export class NocheDetenida extends Schema.TaggedError<NocheDetenida>()("NocheDet
   }
 }
 
-/** Falla con `NocheDetenida` si la ejecución se paró por un cambio masivo. */
-export const comprobarNoche = (hecha: Noche): Effect.Effect<void, NocheDetenida> =>
-  hecha.publicacion.tipo === "detenida"
-    ? Effect.fail(new NocheDetenida({ motivo: hecha.publicacion.motivo }))
-    : Effect.void;
+/**
+ * Producción no sirve lo que se publicó en una ejecución anterior. La orden `noche` hace todo su
+ * trabajo y acaba con este error, porque la web sigue en pie con datos viejos y nada más lo diría.
+ */
+export class SinDesplegar extends Schema.TaggedError<SinDesplegar>()("SinDesplegar", {
+  version: Schema.String,
+}) {
+  override get message() {
+    return (
+      `Producción no sirve ${this.version}, publicada hace más de dos días. Mira el flujo «Celda ` +
+      "despliegue»: GitHub lo suspende tras 60 días sin actividad en el repositorio, y se reactiva " +
+      "con gh workflow enable celda-despliegue.yml y gh workflow run celda-despliegue.yml"
+    );
+  }
+}
+
+/** Falla si la ejecución se paró por un cambio masivo o si no se despliega lo que publica. */
+export const comprobarNoche = (hecha: Noche): Effect.Effect<void, NocheDetenida | SinDesplegar> => {
+  if (hecha.publicacion.tipo === "detenida") {
+    return Effect.fail(new NocheDetenida({ motivo: hecha.publicacion.motivo }));
+  }
+  return hecha.sinDesplegar === undefined
+    ? Effect.void
+    : Effect.fail(new SinDesplegar({ version: hecha.sinDesplegar }));
+};
 
 /** Publica a mano, sin ingerir nada, y lo apunta en la base. */
 export const publicarAMano = publicarYApuntar([]);
