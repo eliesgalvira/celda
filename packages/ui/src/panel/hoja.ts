@@ -1,11 +1,21 @@
 /**
- * Las decisiones de la hoja inferior del móvil, sin DOM: qué altura toca tras un toque, un
- * arrastre o una tecla, y cuántos píxeles mide cada una.
+ * Las decisiones de la hoja inferior del móvil, sin DOM: de quién es un gesto, dónde se queda la
+ * hoja tras un toque, un arrastre o una tecla, y cuántos píxeles mide cada altura.
+ *
+ * Cerrada es una parada más, la de cero píxeles: arrastrar la hoja hacia abajo la cierra con la
+ * misma regla que la lleva de una altura a otra.
  */
+
+/** Cuándo el panel es una hoja inferior y no una columna: lo contrario del `md` de Tailwind. */
+export const CONSULTA_DE_LA_HOJA = "(width < 48rem)";
 
 /** Las tres alturas de la hoja, de la más baja a la más alta. */
 export const ALTURAS_HOJA = ["resumen", "media", "completa"] as const;
 export type AlturaHoja = (typeof ALTURAS_HOJA)[number];
+
+/** Dónde puede acabar un arrastre, de abajo arriba. */
+const PARADAS = ["cerrada", ...ALTURAS_HOJA] as const;
+export type Parada = (typeof PARADAS)[number];
 
 /** Alto del resumen: el tirador, la cabecera de la ficha y los logos. */
 export const ALTO_RESUMEN = 188;
@@ -13,18 +23,23 @@ export const ALTO_RESUMEN = 188;
 const HUECO_ARRIBA = 64;
 /** Fracción de la ventana que ocupa la altura media: el mapa y la ficha a la vez. */
 const FRACCION_MEDIA = 0.56;
-/** Límites mientras se arrastra: ni se esconde del todo ni tapa la barra del navegador. */
-const ALTO_MINIMO_ARRASTRE = 120;
+/** Lo que queda libre arriba mientras se arrastra: la hoja no tapa la barra del navegador. */
 const HUECO_MINIMO_ARRASTRE = 40;
+/** Desplazamiento a partir del cual un toque pasa a ser un arrastre, en px: ningún dedo está quieto. */
+const UMBRAL_DE_ARRASTRE = 10;
 /** Por encima de esta velocidad (px/ms) soltar es lanzar: sigue hacia donde iba. */
 const VELOCIDAD_DE_LANZAMIENTO = 0.4;
+/** Lo último del gesto que cuenta para la velocidad, en ms. */
+const VENTANA_DE_VELOCIDAD = 100;
 
 /** Píxeles que mide la hoja en `altura` con una ventana de `altoVentana` px de alto. */
-export const pixelesDeAltura = (altura: AlturaHoja, altoVentana: number): number => {
+export const pixelesDeAltura = (altura: Parada, altoVentana: number): number => {
   const resumen = Math.min(ALTO_RESUMEN, Math.round(altoVentana * 0.4));
   const media = Math.max(resumen + 40, Math.round(altoVentana * FRACCION_MEDIA));
   const completa = Math.min(altoVentana, Math.max(media, altoVentana - HUECO_ARRIBA));
   switch (altura) {
+    case "cerrada":
+      return 0;
     case "resumen":
       return resumen;
     case "media":
@@ -42,16 +57,64 @@ const enIndice = (i: number): AlturaHoja =>
 export const alturaTrasToque = (actual: AlturaHoja): AlturaHoja =>
   actual === "completa" ? "resumen" : enIndice(indice(actual) + 1);
 
+/** Lo que se ha movido el dedo desde que tocó, en px; `dy` es positivo hacia abajo. */
+export interface Desplazamiento {
+  readonly dx: number;
+  readonly dy: number;
+}
+
+/** Si el dedo se ha movido bastante para que el gesto ya no sea un toque. */
+export const esArrastre = ({ dx, dy }: Desplazamiento): boolean =>
+  Math.hypot(dx, dy) >= UMBRAL_DE_ARRASTRE;
+
+export interface Movimiento extends Desplazamiento {
+  readonly enElTirador: boolean;
+  /** Lo que hay bajo el dedo está desplazado: hacia abajo aún tiene recorrido. */
+  readonly desplazado: boolean;
+  readonly altura: AlturaHoja;
+}
+
+export type Dueno = "hoja" | "contenido";
+
+/**
+ * De quién es un gesto por la dirección que lleva: de la hoja, que se arrastra, o del contenido, que
+ * se desplaza.
+ *
+ * En el tirador es siempre de la hoja, y en el resumen, donde el contenido no se desplaza, también.
+ * Más arriba, del contenido, salvo tirar hacia abajo cuando ya está al principio.
+ */
+export const duenoDelGesto = (movimiento: Movimiento): Dueno => {
+  const { dx, dy, enElTirador, desplazado, altura } = movimiento;
+  if (enElTirador) return "hoja";
+  if (Math.abs(dx) > Math.abs(dy)) return "contenido";
+  return altura === "resumen" || (dy > 0 && !desplazado) ? "hoja" : "contenido";
+};
+
 /** Alto de la hoja mientras el dedo la arrastra `desplazamiento` px hacia arriba. */
 export const altoDuranteArrastre = (
   inicio: number,
   desplazamiento: number,
   altoVentana: number,
-): number =>
-  Math.max(
-    ALTO_MINIMO_ARRASTRE,
-    Math.min(altoVentana - HUECO_MINIMO_ARRASTRE, inicio + desplazamiento),
-  );
+): number => Math.max(0, Math.min(altoVentana - HUECO_MINIMO_ARRASTRE, inicio + desplazamiento));
+
+/** Dónde estaba el dedo en un momento del arrastre. */
+export interface Muestra {
+  readonly y: number;
+  /** En ms, como `Event.timeStamp`. */
+  readonly t: number;
+}
+
+/**
+ * Velocidad al soltar en `ahora`, en px/ms y positiva hacia arriba: lo recorrido en el último
+ * instante del gesto. Con el último movimiento solo no basta: el navegador puede repetir la
+ * posición justo antes de soltar, y un dedo que se para antes de levantarse no manda ninguno.
+ */
+export const velocidadAlSoltar = (muestras: ReadonlyArray<Muestra>, ahora: number): number => {
+  const primera = muestras.find((m) => ahora - m.t <= VENTANA_DE_VELOCIDAD);
+  const ultima = muestras.at(-1);
+  if (primera === undefined || ultima === undefined || ahora <= primera.t) return 0;
+  return (primera.y - ultima.y) / (ahora - primera.t);
+};
 
 export interface Arrastre {
   /** Alto de la hoja al soltar, en píxeles. */
@@ -62,25 +125,25 @@ export interface Arrastre {
 }
 
 /**
- * La altura en la que se queda la hoja al soltarla. Despacio, la más cercana. Lanzada, la
+ * La parada en la que se queda la hoja al soltarla. Despacio, la más cercana. Lanzada, la
  * siguiente en la dirección en que iba, aunque otra esté más cerca.
  */
-export const alturaTrasArrastre = (arrastre: Arrastre): AlturaHoja => {
+export const paradaTrasArrastre = (arrastre: Arrastre): Parada => {
   const { pixeles, velocidad, altoVentana } = arrastre;
-  const alturas = ALTURAS_HOJA.map((altura) => ({
-    altura,
-    pixeles: pixelesDeAltura(altura, altoVentana),
+  const paradas = PARADAS.map((parada) => ({
+    parada,
+    pixeles: pixelesDeAltura(parada, altoVentana),
   }));
   if (velocidad >= VELOCIDAD_DE_LANZAMIENTO) {
-    return alturas.find((a) => a.pixeles > pixeles)?.altura ?? "completa";
+    return paradas.find((p) => p.pixeles > pixeles)?.parada ?? "completa";
   }
   if (velocidad <= -VELOCIDAD_DE_LANZAMIENTO) {
-    return alturas.findLast((a) => a.pixeles < pixeles)?.altura ?? "resumen";
+    return paradas.findLast((p) => p.pixeles < pixeles)?.parada ?? "cerrada";
   }
-  const cercana = alturas.reduce((mejor, a) =>
-    Math.abs(a.pixeles - pixeles) < Math.abs(mejor.pixeles - pixeles) ? a : mejor,
+  const cercana = paradas.reduce((mejor, p) =>
+    Math.abs(p.pixeles - pixeles) < Math.abs(mejor.pixeles - pixeles) ? p : mejor,
   );
-  return cercana.altura;
+  return cercana.parada;
 };
 
 /**

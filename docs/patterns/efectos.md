@@ -172,7 +172,6 @@ Veredictos: **seguro**, no podía reabrirse solo ni por cambios ajenos; **arregl
 | Sitio | Hace | Depende de | Veredicto |
 |---|---|---|---|
 | `App.tsx` | `document.title` | la ruta | seguro |
-| `ficha/PanelFicha.tsx` | vuelve al resumen | la clave (`defer`) | seguro |
 | `ficha/PanelFicha.tsx`, memo `ficha` | lee el lote (red) con `leerEnSolid` | la clave y la provincia del enlace, dos textos | seguro |
 | `ficha/Exposicion.tsx`, memo `baremo` | lee el baremo de exposición de la provincia (red) con `leerEnSolid` | la provincia, un texto; el componente se monta una vez por provincia | seguro |
 | `ejercicio/PanelEjercicio.tsx` | olvida las bandas leídas | la zona (`defer`) | seguro |
