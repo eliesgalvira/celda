@@ -4,6 +4,7 @@ import { recurso, recursoFijo } from "@celda/ui/recurso.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { createContext, createMemo, createSignal } from "solid-js";
 
@@ -66,6 +67,12 @@ export const crearUbicacion = (
   const [puntoGuardadoLeido, setPuntoGuardadoLeido] = createSignal(false);
   const enviar = (evento: EventoUbicacion) => setUbicacion((u) => transicion(u, evento));
   const referencia = createMemo(() => referenciaDe(ubicacion().estado));
+  const turnoAlmacen = Semaphore.makeUnsafe(1);
+  // `intentos` invalida un `elegir` en vuelo si llega otro o un `quitar`; `persistencia` serializa
+  // qué escritura gana en IndexedDB y descarta avisos viejos.
+  let intentos = 0;
+  let persistencia = 0;
+  let vivo = true;
 
   recursoFijo("geolocalizacion:permiso", () => {
     const parar = new AbortController();
@@ -86,12 +93,18 @@ export const crearUbicacion = (
         { signal: parar.signal },
       )
       .then((salida) => {
+        if (!vivo) return;
         // Si no se puede leer, se empieza sin punto; al guardar uno, el aviso lo dirá.
         const punto = Exit.isSuccess(salida) ? salida.value.at(-1) : undefined;
-        if (punto?.tipo === "punto-elegido") enviar({ tipo: "restaurado", punto });
+        if (intentos === 0 && punto?.tipo === "punto-elegido") {
+          enviar({ tipo: "restaurado", punto });
+        }
         setPuntoGuardadoLeido(true);
       });
-    return () => parar.abort();
+    return () => {
+      vivo = false;
+      parar.abort();
+    };
   });
 
   // El GPS se enciende al pedir la ubicación y se apaga en cuanto deja de ser la referencia. Cada
@@ -116,6 +129,8 @@ export const crearUbicacion = (
   );
 
   const elegir = (posicion: Coordenada, origen: OrigenPunto) => {
+    const intento = (intentos += 1);
+    let marca: number | undefined;
     void runtime
       .runPromiseExit(
         Effect.gen(function* () {
@@ -125,12 +140,33 @@ export const crearUbicacion = (
             origen,
             posicion,
           });
-          yield* Effect.sync(() => enviar({ tipo: "elegido", punto }));
-          const almacen = yield* AlmacenLocal;
-          yield* almacen.sustituir(punto);
+          if (intento !== intentos) return;
+          const aceptado = yield* Effect.sync(() => {
+            if (intento !== intentos) return false;
+            let aplicado = false;
+            setUbicacion((u) => {
+              const siguiente = transicion(u, { tipo: "elegido", punto });
+              aplicado = siguiente.estado.tipo === "elegida" && siguiente.estado.punto === punto;
+              return siguiente;
+            });
+            if (aplicado) marca = persistencia += 1;
+            return aplicado;
+          });
+          if (!aceptado || marca === undefined) return;
+          const propia = marca;
+          yield* turnoAlmacen.withPermits(1)(
+            Effect.gen(function* () {
+              if (propia !== persistencia) return;
+              const almacen = yield* AlmacenLocal;
+              yield* almacen.sustituir(punto);
+            }),
+          );
         }),
       )
-      .then((salida) => setAvisoAlmacen(Exit.isSuccess(salida) ? undefined : "sin-guardar"));
+      .then((salida) => {
+        if (!vivo || marca === undefined || marca !== persistencia) return;
+        setAvisoAlmacen(Exit.isSuccess(salida) ? undefined : "sin-guardar");
+      });
   };
 
   return {
@@ -152,10 +188,23 @@ export const crearUbicacion = (
       if (actual.tipo === "elegida") elegir(actual.punto.posicion, "mapa");
     },
     quitar: () => {
+      intentos += 1;
+      const propia = (persistencia += 1);
       enviar({ tipo: "quitar" });
       void runtime
-        .runPromiseExit(Effect.flatMap(AlmacenLocal, (a) => a.borrar("punto-elegido")))
-        .then((salida) => setAvisoAlmacen(Exit.isSuccess(salida) ? undefined : "sin-borrar"));
+        .runPromiseExit(
+          turnoAlmacen.withPermits(1)(
+            Effect.gen(function* () {
+              if (propia !== persistencia) return;
+              const almacen = yield* AlmacenLocal;
+              yield* almacen.borrar("punto-elegido");
+            }),
+          ),
+        )
+        .then((salida) => {
+          if (!vivo || propia !== persistencia) return;
+          setAvisoAlmacen(Exit.isSuccess(salida) ? undefined : "sin-borrar");
+        });
     },
     cerrarAviso: () => enviar({ tipo: "cerrar-aviso" }),
     avisoAlmacen,

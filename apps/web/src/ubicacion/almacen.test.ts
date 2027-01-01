@@ -123,7 +123,7 @@ describe("AlmacenLocal en IndexedDB", () => {
       );
       assert.isFalse(primera.modoEstudiante);
       yield* Effect.flatMap(AlmacenLocal, (a) =>
-        a.guardarAjustes({ ...primera, modoEstudiante: true }),
+        a.actualizarAjustes((actuales) => ({ ...actuales, modoEstudiante: true })),
       ).pipe(Effect.provide(almacen(fabrica)));
       const despues = yield* Effect.flatMap(AlmacenLocal, (a) => a.leerAjustes).pipe(
         Effect.provide(almacen(fabrica)),
@@ -167,7 +167,7 @@ describe("AlmacenLocal en IndexedDB", () => {
         // Lo demás se lee como estaba.
         assert.deepStrictEqual(leidos, { esquema: 1, modoEstudiante: true, vistaAgrupada: true });
         yield* Effect.flatMap(AlmacenLocal, (a) =>
-          a.guardarAjustes({ ...leidos, modoEstudiante: false }),
+          a.actualizarAjustes((actuales) => ({ ...actuales, modoEstudiante: false })),
         ).pipe(Effect.provide(almacen(fabrica)));
         const guardados = yield* Effect.callback<unknown>((reanudar) => {
           const apertura = fabrica.open("celda");
@@ -234,6 +234,75 @@ describe("AlmacenLocal en IndexedDB", () => {
       yield* Effect.flip(aportaciones.leer("punto-elegido"));
       yield* Effect.flip(aportaciones.leerAjustes);
     }).pipe(Effect.provide(almacen(undefined))),
+  );
+
+  it.effect(
+    "tras quedar bloqueada la subida de versión por otra pestaña, se recupera al cerrarse",
+    () => {
+      const fabrica = new IDBFactory();
+      return Effect.gen(function* () {
+        // Otra pestaña mantiene abierta la versión 2 de la base.
+        const antigua = yield* Effect.callback<IDBDatabase>((reanudar) => {
+          const apertura = fabrica.open("celda", 2);
+          apertura.addEventListener("upgradeneeded", () => {
+            apertura.result
+              .createObjectStore("aportaciones", { keyPath: "id" })
+              .createIndex("tipo", "tipo");
+            apertura.result.createObjectStore("ajustes");
+          });
+          apertura.addEventListener("success", () => reanudar(Effect.succeed(apertura.result)));
+        });
+
+        const aportaciones = yield* AlmacenLocal;
+        const bloqueado = yield* Effect.flip(aportaciones.leer("punto-elegido"));
+        assert.strictEqual(bloqueado._tag, "AlmacenNoDisponible");
+        assert.match(bloqueado.motivo, /versión anterior/u);
+
+        // Al cerrarse la pestaña vieja, el mismo servicio reintenta la apertura y guarda bien.
+        antigua.close();
+        const guardada = yield* guardar(EN_EL_MAPA);
+        assert.deepStrictEqual(yield* aportaciones.leer("punto-elegido"), [guardada]);
+      }).pipe(Effect.provide(almacen(fabrica)));
+    },
+  );
+
+  it.effect("suelta la conexión ante versionchange para no bloquear una pestaña más nueva", () => {
+    const fabrica = new IDBFactory();
+    return Effect.gen(function* () {
+      const aportaciones = yield* AlmacenLocal;
+      yield* aportaciones.leerAjustes;
+      // Otra pestaña pide la versión 4: la conexión abierta debe cerrarse y dejarla pasar.
+      const nueva = yield* Effect.callback<IDBDatabase, string>((reanudar) => {
+        const apertura = fabrica.open("celda", 4);
+        apertura.addEventListener("blocked", () => reanudar(Effect.fail("bloqueada")));
+        apertura.addEventListener("success", () => reanudar(Effect.succeed(apertura.result)));
+      });
+      assert.strictEqual(nueva.version, 4);
+      nueva.close();
+    }).pipe(Effect.provide(almacen(fabrica)));
+  });
+
+  it.effect("dos pestañas que cambian ajustes distintos no se pisan entre sí", () =>
+    Effect.gen(function* () {
+      const fabrica = new IDBFactory();
+      const pestanaA = yield* Effect.service(AlmacenLocal).pipe(Effect.provide(almacen(fabrica)));
+      const pestanaB = yield* Effect.service(AlmacenLocal).pipe(Effect.provide(almacen(fabrica)));
+      yield* pestanaA.leerAjustes;
+      yield* pestanaB.leerAjustes;
+      yield* pestanaA.actualizarAjustes((actuales) => ({ ...actuales, modoEstudiante: true }));
+      const trasB = yield* pestanaB.actualizarAjustes((actuales) => ({
+        ...actuales,
+        vistaAgrupada: true,
+      }));
+      assert.isTrue(trasB.modoEstudiante);
+      assert.isTrue(trasB.vistaAgrupada);
+      const finales = yield* pestanaA.leerAjustes;
+      assert.deepStrictEqual(finales, {
+        esquema: 1,
+        modoEstudiante: true,
+        vistaAgrupada: true,
+      });
+    }),
   );
 });
 

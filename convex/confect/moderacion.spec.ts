@@ -7,6 +7,7 @@ import {
   Motivo,
   PAGINA_MAXIMA,
   PaginaDeCola,
+  PaginaDePendientes,
   PaginaParaPublicar,
   TipoDeVeto,
 } from "@celda/dominio/moderacion";
@@ -26,11 +27,11 @@ const Limite = Schema.Int.pipe(
  */
 export default GroupSpec.make()
   .addFunction(
-    /** Las pendientes, de la más antigua a la más reciente, después de `despuesDe` (`recibidaEl`). */
+    /** Las pendientes, de la más antigua a la más reciente, a partir de `cursor`. */
     FunctionSpec.internalQuery({
       name: "pendientes",
-      args: () => ({ despuesDe: Schema.NullOr(Schema.Finite), limite: Limite }),
-      returns: () => PaginaDeCola,
+      args: () => ({ cursor: Schema.NullOr(Schema.String), limite: Limite }),
+      returns: () => PaginaDePendientes,
     }),
   )
   .addFunction(

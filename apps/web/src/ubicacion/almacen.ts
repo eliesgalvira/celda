@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 /** El dispositivo no deja guardar ni leer aportaciones: sin IndexedDB, sin espacio o bloqueado. */
 export class AlmacenNoDisponible extends Schema.TaggedError<AlmacenNoDisponible>()(
@@ -41,7 +42,13 @@ export class AlmacenLocal extends Context.Service<
     readonly borrar: (tipo: TipoAportacion) => Effect.Effect<void, AlmacenNoDisponible>;
     /** Los ajustes guardados, o los iniciales si nunca se ha guardado ninguno. */
     readonly leerAjustes: Effect.Effect<Ajustes, AlmacenNoDisponible>;
-    readonly guardarAjustes: (ajustes: Ajustes) => Effect.Effect<void, AlmacenNoDisponible>;
+    /**
+     * Cambia los ajustes leyendo y escribiendo en una sola transacción: dos pestañas que tocan
+     * ajustes distintos no se pisan. Devuelve lo guardado.
+     */
+    readonly actualizarAjustes: (
+      actualizar: (actuales: Ajustes) => Ajustes,
+    ) => Effect.Effect<Ajustes, AlmacenNoDisponible>;
     /**
      * Cuándo se compartió cada aportación, por su identificador (ADR 0007): lo apunta
      * `Sincronizacion` cuando el buzón la recibe.
@@ -57,6 +64,14 @@ export class AlmacenLocal extends Context.Service<
     readonly guardarIdentidad: (
       identidad: Option.Option<string>,
     ) => Effect.Effect<void, AlmacenNoDisponible>;
+    /**
+     * Devuelve la identidad guardada o pide una nueva con `pedir` si no hay ninguna (o si es igual
+     * a `caducada`), serializando el alta y la renovación entre pestañas del mismo origen.
+     */
+    readonly asegurarIdentidad: <E>(
+      pedir: Effect.Effect<string, E>,
+      caducada?: string,
+    ) => Effect.Effect<string, E | AlmacenNoDisponible>;
   }
 >()("@celda/web/ubicacion/almacen/AlmacenLocal") {}
 
@@ -78,6 +93,68 @@ const DEL_DISPOSITIVO = "dispositivo";
 const BUZON = "buzon";
 const IDENTIDAD = "identidad";
 const COMPARTIDA = "compartida:";
+const BLOQUEO_IDENTIDAD = "celda:identidad";
+
+/**
+ * Un turno por fábrica de IndexedDB cuando no hay Web Locks (pruebas en memoria o entornos
+ * restringidos): dos servicios sobre la misma fábrica comparten el mismo turno sin retenerla.
+ */
+const turnosDeIdentidad = new WeakMap<IDBFactory, Semaphore.Semaphore>();
+
+const turnoDeIdentidad = (fabrica: IDBFactory): Semaphore.Semaphore => {
+  const existente = turnosDeIdentidad.get(fabrica);
+  if (existente !== undefined) return existente;
+  const nuevo = Semaphore.makeUnsafe(1);
+  turnosDeIdentidad.set(fabrica, nuevo);
+  return nuevo;
+};
+
+/** Lo que hace falta de `navigator.locks` para serializar el alta de identidad entre pestañas. */
+export interface BloqueoEntrePestanas {
+  request<T>(name: string, options: LockOptions, callback: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * Ejecuta `efecto` bajo un bloqueo exclusivo de Web Locks (`navigator.locks`), compartiéndolo
+ * entre pestañas del mismo origen. Si la fibra se interrumpe antes de obtenerlo, se cancela la
+ * espera; una vez obtenido, se suelta siempre al terminar el efecto. Si el navegador rechaza Web
+ * Locks, cae al turno en memoria `respaldo` (el guardado condicional en IndexedDB sigue protegiendo).
+ */
+const conBloqueoWeb = <A, E>(
+  bloqueos: BloqueoEntrePestanas,
+  nombre: string,
+  respaldo: Semaphore.Semaphore,
+  efecto: Effect.Effect<A, E>,
+): Effect.Effect<A, E> =>
+  Effect.callback<A, E>((reanudar) => {
+    const parar = new AbortController();
+    let soltar: (() => void) | undefined;
+    let interrumpido = false;
+    void bloqueos
+      .request(nombre, { signal: parar.signal }, () => {
+        if (interrumpido) return Promise.resolve();
+        return new Promise<void>((resolver) => {
+          soltar = resolver;
+          reanudar(
+            Effect.ensuring(
+              efecto,
+              Effect.sync(() => {
+                resolver();
+              }),
+            ),
+          );
+        });
+      })
+      .catch(() => {
+        if (interrumpido) return;
+        reanudar(respaldo.withPermits(1)(efecto));
+      });
+    return Effect.sync(() => {
+      interrumpido = true;
+      parar.abort();
+      soltar?.();
+    });
+  });
 
 const leerAportacion = Schema.decodeUnknownOption(Aportacion);
 const leerAjustesGuardados = Schema.decodeUnknownOption(Ajustes);
@@ -114,6 +191,7 @@ const fallo = (error: DOMException | null, porDefecto: string) =>
 /** Abre la base de datos, y la crea o la sube de versión si hace falta. */
 const abrir = (fabrica: IDBFactory): Effect.Effect<IDBDatabase, AlmacenNoDisponible> =>
   Effect.callback<IDBDatabase, AlmacenNoDisponible>((reanudar) => {
+    let resuelto = false;
     const peticion = fabrica.open(BASE, VERSION_BASE);
     peticion.addEventListener("upgradeneeded", () => {
       const base = peticion.result;
@@ -123,15 +201,30 @@ const abrir = (fabrica: IDBFactory): Effect.Effect<IDBDatabase, AlmacenNoDisponi
       if (!base.objectStoreNames.contains(AJUSTES)) base.createObjectStore(AJUSTES);
       if (!base.objectStoreNames.contains(BUZON)) base.createObjectStore(BUZON);
     });
-    peticion.addEventListener("success", () => reanudar(Effect.succeed(peticion.result)));
-    peticion.addEventListener("error", () =>
-      reanudar(Effect.fail(fallo(peticion.error, "No se ha podido abrir IndexedDB"))),
-    );
-    peticion.addEventListener("blocked", () =>
+    peticion.addEventListener("success", () => {
+      // Si ya se rechazó por bloqueo o interrupción, cerramos la conexión tardía para no retenerla.
+      if (resuelto) {
+        peticion.result.close();
+        return;
+      }
+      resuelto = true;
+      reanudar(Effect.succeed(peticion.result));
+    });
+    peticion.addEventListener("error", () => {
+      if (resuelto) return;
+      resuelto = true;
+      reanudar(Effect.fail(fallo(peticion.error, "No se ha podido abrir IndexedDB")));
+    });
+    peticion.addEventListener("blocked", () => {
+      if (resuelto) return;
+      resuelto = true;
       reanudar(
         Effect.fail(fallo(null, "Otra pestaña de Celda tiene abierta una versión anterior")),
-      ),
-    );
+      );
+    });
+    return Effect.sync(() => {
+      resuelto = true;
+    });
   });
 
 /**
@@ -145,7 +238,20 @@ const transaccion = <A>(
   almacen: typeof APORTACIONES | typeof AJUSTES | typeof BUZON = APORTACIONES,
 ): Effect.Effect<A, AlmacenNoDisponible> =>
   Effect.callback<A, AlmacenNoDisponible>((reanudar) => {
-    const tx = base.transaction(almacen, modo);
+    let tx: IDBTransaction;
+    try {
+      tx = base.transaction(almacen, modo);
+    } catch (error) {
+      reanudar(
+        Effect.fail(
+          fallo(
+            error instanceof DOMException ? error : null,
+            "IndexedDB no permite abrir la transacción",
+          ),
+        ),
+      );
+      return;
+    }
     const resultado = hacer(tx.objectStore(almacen));
     tx.addEventListener("complete", () => reanudar(Effect.sync(resultado)));
     tx.addEventListener("error", () =>
@@ -167,17 +273,56 @@ const reemplazar = (almacen: IDBObjectStore, tipo: TipoAportacion, nueva?: Aport
 
 /**
  * El almacén en IndexedDB, en la base `celda`. Recibe la fábrica para poder probarlo con una en
- * memoria; sin ella (un navegador sin IndexedDB) cada operación lo dice.
+ * memoria; sin ella (un navegador sin IndexedDB) cada operación lo dice. Conserva solo la apertura
+ * que sale bien: un bloqueo por otra pestaña se reintenta limpiamente en la siguiente operación.
  */
-export const almacenEnIndexedDb = (fabrica: IDBFactory | undefined): Layer.Layer<AlmacenLocal> =>
+export const almacenEnIndexedDb = (
+  fabrica: IDBFactory | undefined,
+  bloqueos: BloqueoEntrePestanas | undefined = fabrica !== undefined &&
+  fabrica === globalThis.indexedDB
+    ? globalThis.navigator?.locks
+    : undefined,
+): Layer.Layer<AlmacenLocal> =>
   Layer.effect(
     AlmacenLocal,
     Effect.gen(function* () {
-      const base = yield* Effect.cached(
+      const turnoApertura = yield* Semaphore.make(1);
+      const turnoIdentidad =
+        fabrica === undefined ? yield* Semaphore.make(1) : turnoDeIdentidad(fabrica);
+      let conexion = Option.none<IDBDatabase>();
+
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (Option.isNone(conexion)) return;
+          const db = conexion.value;
+          conexion = Option.none();
+          db.close();
+        }),
+      );
+
+      const base: Effect.Effect<IDBDatabase, AlmacenNoDisponible> =
         fabrica === undefined
           ? Effect.fail(new AlmacenNoDisponible({ motivo: "Este navegador no tiene IndexedDB" }))
-          : abrir(fabrica),
-      );
+          : turnoApertura.withPermits(1)(
+              Effect.suspend(() => {
+                if (Option.isSome(conexion)) return Effect.succeed(conexion.value);
+                return Effect.tap(abrir(fabrica), (db) =>
+                  Effect.sync(() => {
+                    const soltar = () => {
+                      if (Option.isSome(conexion) && conexion.value === db) {
+                        conexion = Option.none();
+                      }
+                    };
+                    db.addEventListener("versionchange", () => {
+                      soltar();
+                      db.close();
+                    });
+                    db.addEventListener("close", soltar);
+                    conexion = Option.some(db);
+                  }),
+                );
+              }),
+            );
 
       const leer = Effect.fn("AlmacenLocal.leer")(function* (tipo: TipoAportacion) {
         const abierta = yield* base;
@@ -219,14 +364,25 @@ export const almacenEnIndexedDb = (fabrica: IDBFactory | undefined): Layer.Layer
         return Option.getOrElse(fila, () => AJUSTES_INICIALES);
       }).pipe(Effect.withSpan("AlmacenLocal.leerAjustes"));
 
-      const guardarAjustes = Effect.fn("AlmacenLocal.guardarAjustes")(function* (ajustes: Ajustes) {
+      const actualizarAjustes = Effect.fn("AlmacenLocal.actualizarAjustes")(function* (
+        actualizar: (actuales: Ajustes) => Ajustes,
+      ) {
         const abierta = yield* base;
-        yield* transaccion(
+        return yield* transaccion(
           abierta,
           "readwrite",
           (almacen) => {
-            almacen.put(ajustes, DEL_DISPOSITIVO);
-            return () => undefined;
+            let siguientes = AJUSTES_INICIALES;
+            const peticion = almacen.get(DEL_DISPOSITIVO);
+            peticion.addEventListener("success", () => {
+              const actuales = Option.getOrElse(
+                leerAjustesGuardados(peticion.result),
+                () => AJUSTES_INICIALES,
+              );
+              siguientes = actualizar(actuales);
+              almacen.put(siguientes, DEL_DISPOSITIVO);
+            });
+            return () => siguientes;
           },
           AJUSTES,
         );
@@ -311,17 +467,72 @@ export const almacenEnIndexedDb = (fabrica: IDBFactory | undefined): Layer.Layer
         );
       });
 
+      const guardarIdentidadSi = Effect.fn("AlmacenLocal.guardarIdentidadSi")(function* (
+        esperada: Option.Option<string>,
+        nueva: Option.Option<string>,
+      ) {
+        const abierta = yield* base;
+        return yield* transaccion(
+          abierta,
+          "readwrite",
+          (almacen) => {
+            let resultado = nueva;
+            const peticion = almacen.get(IDENTIDAD);
+            peticion.addEventListener("success", () => {
+              const actual = leerToken(peticion.result);
+              const coincide =
+                Option.isNone(actual) ||
+                (Option.isSome(esperada) && actual.value === esperada.value);
+              if (coincide) {
+                if (Option.isSome(nueva)) almacen.put(nueva.value, IDENTIDAD);
+                else almacen.delete(IDENTIDAD);
+                resultado = nueva;
+              } else {
+                resultado = actual;
+              }
+            });
+            return () => resultado;
+          },
+          BUZON,
+        );
+      });
+
+      const conTurnoIdentidad = <A, E>(efecto: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+        bloqueos !== undefined
+          ? conBloqueoWeb(bloqueos, BLOQUEO_IDENTIDAD, turnoIdentidad, efecto)
+          : turnoIdentidad.withPermits(1)(efecto);
+
+      const asegurarIdentidad = <E>(
+        pedir: Effect.Effect<string, E>,
+        caducada?: string,
+      ): Effect.Effect<string, E | AlmacenNoDisponible> =>
+        conTurnoIdentidad(
+          Effect.gen(function* () {
+            const actual = yield* leerIdentidad;
+            if (Option.isSome(actual) && actual.value !== caducada) return actual.value;
+            const esperada = Option.fromNullishOr(caducada);
+            if (Option.isSome(actual)) {
+              const trasBorrar = yield* guardarIdentidadSi(esperada, Option.none());
+              if (Option.isSome(trasBorrar)) return trasBorrar.value;
+            }
+            const nueva = yield* pedir;
+            const guardada = yield* guardarIdentidadSi(esperada, Option.some(nueva));
+            return Option.getOrElse(guardada, () => nueva);
+          }),
+        ).pipe(Effect.withSpan("AlmacenLocal.asegurarIdentidad"));
+
       return AlmacenLocal.of({
         leer,
         sustituir,
         guardar,
         borrar,
         leerAjustes,
-        guardarAjustes,
+        actualizarAjustes,
         leerCompartidas,
         apuntarCompartida,
         leerIdentidad,
         guardarIdentidad,
+        asegurarIdentidad,
       });
     }),
   );

@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import { type BuzonDePrueba, buzonDePrueba } from "../buzon/pruebas.ts";
@@ -152,6 +153,7 @@ export const almacenDePrueba = (
   let ajustes = ajustesIniciales;
   const compartidas = new Map<string, number>();
   let identidad: string | undefined;
+  const turnoIdentidad = Semaphore.makeUnsafe(1);
   const disponible: Effect.Effect<void, AlmacenNoDisponible> = Effect.andThen(
     enOtraTarea,
     roto ? Effect.fail(new AlmacenNoDisponible({ motivo: "almacén de prueba roto" })) : Effect.void,
@@ -174,9 +176,10 @@ export const almacenDePrueba = (
             guardadas = guardadas.filter((a) => a.tipo !== tipo);
           }),
         leerAjustes: Effect.map(disponible, () => ajustes),
-        guardarAjustes: (nuevos) =>
+        actualizarAjustes: (actualizar) =>
           Effect.map(disponible, () => {
-            ajustes = nuevos;
+            ajustes = actualizar(ajustes);
+            return ajustes;
           }),
         leerCompartidas: Effect.map(disponible, () => new Map(compartidas)),
         apuntarCompartida: (id, compartidaEl) =>
@@ -188,6 +191,20 @@ export const almacenDePrueba = (
           Effect.map(disponible, () => {
             identidad = Option.getOrUndefined(nueva);
           }),
+        asegurarIdentidad: (pedir, caducada) =>
+          turnoIdentidad.withPermits(1)(
+            Effect.gen(function* () {
+              yield* disponible;
+              if (identidad !== undefined && identidad !== caducada) return identidad;
+              if (identidad === caducada) identidad = undefined;
+              const nueva = yield* pedir;
+              yield* disponible;
+              if (identidad === undefined || identidad === caducada) {
+                identidad = nueva;
+              }
+              return identidad;
+            }),
+          ),
       }),
     ),
     guardadas: () => guardadas,

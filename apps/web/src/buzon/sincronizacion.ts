@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { AlmacenLocal, type AlmacenNoDisponible } from "../ubicacion/almacen.ts";
 
@@ -109,34 +110,36 @@ export const sincronizacionCon = (
     Effect.gen(function* () {
       const almacen = yield* AlmacenLocal;
       // Se guarda el buzón en cuanto se consigue; un fallo al cargarlo se reintenta la vez siguiente.
-      const cargado = yield* Ref.make(Option.none<BuzonRemoto>());
-      const buzon = Effect.flatMap(Ref.get(cargado), (actual) =>
-        Option.match(actual, {
-          onSome: Effect.succeed,
-          onNone: () => Effect.tap(remoto, (nuevo) => Ref.set(cargado, Option.some(nuevo))),
-        }),
+      const turnoBuzon = yield* Semaphore.make(1);
+      let cargado = Option.none<BuzonRemoto>();
+      const buzon = turnoBuzon.withPermits(1)(
+        Effect.suspend(() =>
+          Option.match(cargado, {
+            onSome: Effect.succeed,
+            onNone: () =>
+              Effect.tap(remoto, (nuevo) =>
+                Effect.sync(() => {
+                  cargado = Option.some(nuevo);
+                }),
+              ),
+          }),
+        ),
       );
       const esperas = yield* Ref.make<ReadonlyMap<TipoCompartible, LimiteDelBuzon>>(new Map());
 
-      const identidad = Effect.fn("Sincronizacion.identidad")(function* (remota: BuzonRemoto) {
-        const guardada = yield* almacen.leerIdentidad;
-        if (Option.isSome(guardada)) return guardada.value;
-        const nueva = yield* remota.pedirIdentidad;
-        yield* almacen.guardarIdentidad(Option.some(nueva));
-        return nueva;
-      });
-
-      /** Envía con la identidad guardada; si el buzón ya no la reconoce, pide otra una vez. */
+      /**
+       * Envía con la identidad guardada (o dada de alta bajo exclusión entre pestañas); si el
+       * buzón ya no la reconoce, renueva solo si sigue siendo la vigente y reintenta una vez.
+       */
       const enviar = Effect.fn("Sincronizacion.enviar")(function* (
         remota: BuzonRemoto,
         aportacion: AportacionCompartible,
       ) {
-        const primera = yield* identidad(remota);
+        const primera = yield* almacen.asegurarIdentidad(remota.pedirIdentidad);
         return yield* remota.enviar(primera, aportacion).pipe(
           Effect.catchTag("IdentidadCaducada", () =>
             Effect.gen(function* () {
-              yield* almacen.guardarIdentidad(Option.none());
-              const otra = yield* identidad(remota);
+              const otra = yield* almacen.asegurarIdentidad(remota.pedirIdentidad, primera);
               return yield* remota
                 .enviar(otra, aportacion)
                 .pipe(

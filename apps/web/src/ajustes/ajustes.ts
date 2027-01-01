@@ -4,6 +4,7 @@ import { recursoFijo } from "@celda/ui/recurso.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as ManagedRuntime from "effect/ManagedRuntime";
+import * as Semaphore from "effect/Semaphore";
 import { createContext, createMemo, createSignal } from "solid-js";
 
 import type { ServiciosDeDatos } from "../datos.tsx";
@@ -41,6 +42,9 @@ export const crearAjustes = (
   const [leidos, setLeidos] = createSignal(false);
   // Un cambio hecho antes de que llegue la lectura manda sobre ella.
   let cambiados = false;
+  let revision = 0;
+  let vivo = true;
+  const turno = Semaphore.makeUnsafe(1);
 
   recursoFijo("almacen:ajustes", () => {
     const parar = new AbortController();
@@ -50,35 +54,56 @@ export const crearAjustes = (
         { signal: parar.signal },
       )
       .then((salida) => {
+        if (!vivo) return;
         if (Exit.isSuccess(salida) && !cambiados) setAjustes(salida.value);
         setLeidos(true);
       });
-    return () => parar.abort();
+    return () => {
+      vivo = false;
+      parar.abort();
+    };
   });
 
-  /** Pone unos ajustes nuevos y los guarda. Si no se guardan, valen hasta cerrar la página. */
-  const cambiar = (nuevos: Ajustes) => {
+  /**
+   * Aplica un cambio parcial a los ajustes, serializado en esta pestaña y en una sola transacción
+   * de IndexedDB para no pisar lo que otra pestaña haya cambiado. Si no se guarda, vale hasta
+   * cerrar la página.
+   */
+  const cambiar = (aplicar: (actuales: Ajustes) => Ajustes) => {
     cambiados = true;
-    setAjustes(nuevos);
+    const propia = (revision += 1);
+    setAjustes(aplicar);
     void runtime
-      .runPromiseExit(Effect.flatMap(AlmacenLocal, (a) => a.guardarAjustes(nuevos)))
-      .then((salida) => setSinGuardar(Exit.isFailure(salida)));
+      .runPromiseExit(
+        turno.withPermits(1)(Effect.flatMap(AlmacenLocal, (a) => a.actualizarAjustes(aplicar))),
+      )
+      .then((salida) => {
+        if (!vivo || propia !== revision) return;
+        if (Exit.isSuccess(salida)) {
+          setAjustes(salida.value);
+          setSinGuardar(false);
+        } else {
+          setSinGuardar(true);
+        }
+      });
   };
   const filtro = createMemo(() => filtroDeAjustes(ajustes()), { equals: mismoFiltro });
 
   return {
     ajustes,
-    cambiarModoEstudiante: (encendido) => cambiar({ ...ajustes(), modoEstudiante: encendido }),
+    cambiarModoEstudiante: (encendido) =>
+      cambiar((actuales) => ({ ...actuales, modoEstudiante: encendido })),
     filtro,
     cambiarFiltro: (nuevo) => {
       if (mismoFiltro(nuevo, filtro())) return;
-      cambiar({ ...ajustes(), companias: [...nuevo] });
+      const companias = [...nuevo];
+      cambiar((actuales) => ({ ...actuales, companias }));
     },
     sinGuardar,
     leidos,
     cambiarVistaAgrupada: (agrupada) => {
       if ((ajustes().vistaAgrupada === true) === agrupada) return;
-      cambiar({ ...ajustes(), vistaAgrupada: agrupada });
+      cambiar((actuales) => ({ ...actuales, vistaAgrupada: agrupada }));
     },
   };
 };

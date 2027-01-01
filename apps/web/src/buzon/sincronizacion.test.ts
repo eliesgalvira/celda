@@ -2,13 +2,18 @@
 // @effect-diagnostics strictEffectProvide:off
 import type { CorreccionPropuesta } from "@celda/dominio/aportacion";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { TestClock } from "effect/testing";
+import { IDBFactory } from "fake-indexeddb";
 
+import { type BloqueoEntrePestanas, almacenEnIndexedDb } from "../ubicacion/almacen.ts";
 import { almacenDePrueba } from "../ubicacion/pruebas.ts";
 import { buzonDePrueba } from "./pruebas.ts";
 import {
+  type BuzonRemoto,
   BuzonCerrado,
   IdentidadCaducada,
   LimiteDelBuzon,
@@ -140,4 +145,188 @@ describe("Sincronizacion", () => {
       assert.strictEqual(almacen.compartidas().size, 0);
     }).pipe(Effect.provide(capa));
   });
+
+  it.effect(
+    "dos pestañas sin identidad que comparten a la vez dan de alta una sola identidad",
+    () =>
+      Effect.gen(function* () {
+        const fabrica = new IDBFactory();
+        const esperandoAlta = yield* Deferred.make<void>();
+        const soltarAlta = yield* Deferred.make<void>();
+        let identidades = 0;
+        const enviadas: Array<{ readonly identidad: string; readonly id: string }> = [];
+        const remoto: BuzonRemoto = {
+          pedirIdentidad: Effect.gen(function* () {
+            identidades += 1;
+            const numero = identidades;
+            yield* Deferred.succeed(esperandoAlta, undefined);
+            yield* Deferred.await(soltarAlta);
+            return `identidad-${numero}.firma`;
+          }),
+          enviar: (identidad, aportacion) =>
+            Effect.sync(() => {
+              enviadas.push({ identidad, id: aportacion.id });
+              return { nueva: true };
+            }),
+        };
+
+        const capaA = sincronizacionCon(Effect.succeed(remoto)).pipe(
+          Layer.provide(almacenEnIndexedDb(fabrica)),
+        );
+        const capaB = sincronizacionCon(Effect.succeed(remoto)).pipe(
+          Layer.provide(almacenEnIndexedDb(fabrica)),
+        );
+        const pestanaA = yield* Effect.service(Sincronizacion).pipe(Effect.provide(capaA));
+        const pestanaB = yield* Effect.service(Sincronizacion).pipe(Effect.provide(capaB));
+
+        const primera = CORRECCION;
+        const segunda = otra("2a1b0c9d-8e7f-4a6b-9c5d-4e3f2a1b0c9d");
+        const fibraA = yield* Effect.forkChild(pestanaA.compartir(primera));
+        yield* Deferred.await(esperandoAlta);
+        const fibraB = yield* Effect.forkChild(pestanaB.compartir(segunda));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(soltarAlta, undefined);
+        yield* Fiber.join(fibraA);
+        yield* Fiber.join(fibraB);
+
+        assert.strictEqual(identidades, 1);
+        assert.deepStrictEqual(
+          enviadas.map((e) => e.identidad),
+          ["identidad-1.firma", "identidad-1.firma"],
+        );
+      }),
+  );
+
+  it.effect(
+    "si dos pestañas reciben IdentidadCaducada a la vez, solo renueva una y no borra el token nuevo",
+    () =>
+      Effect.gen(function* () {
+        const fabrica = new IDBFactory();
+        const primeraLlegada = yield* Deferred.make<void>();
+        const segundaLlegada = yield* Deferred.make<void>();
+        const soltarCaducada = yield* Deferred.make<void>();
+        let identidades = 0;
+        let caducadasEnVuelo = 0;
+        const enviadas: Array<{ readonly identidad: string; readonly id: string }> = [];
+        const remoto: BuzonRemoto = {
+          pedirIdentidad: Effect.sync(() => {
+            identidades += 1;
+            return `identidad-${identidades}.firma`;
+          }),
+          enviar: (identidad, aportacion) =>
+            Effect.gen(function* () {
+              if (identidad === "identidad-1.firma" && aportacion.id !== CORRECCION.id) {
+                caducadasEnVuelo += 1;
+                if (caducadasEnVuelo === 1) yield* Deferred.succeed(primeraLlegada, undefined);
+                if (caducadasEnVuelo === 2) yield* Deferred.succeed(segundaLlegada, undefined);
+                yield* Deferred.await(soltarCaducada);
+                return yield* new IdentidadCaducada();
+              }
+              enviadas.push({ identidad, id: aportacion.id });
+              return { nueva: true };
+            }),
+        };
+
+        const capaA = sincronizacionCon(Effect.succeed(remoto)).pipe(
+          Layer.provide(almacenEnIndexedDb(fabrica)),
+        );
+        const capaB = sincronizacionCon(Effect.succeed(remoto)).pipe(
+          Layer.provide(almacenEnIndexedDb(fabrica)),
+        );
+        const pestanaA = yield* Effect.service(Sincronizacion).pipe(Effect.provide(capaA));
+        const pestanaB = yield* Effect.service(Sincronizacion).pipe(Effect.provide(capaB));
+
+        // Inicializa la identidad-1 en el almacén compartido.
+        yield* pestanaA.compartir(CORRECCION);
+        assert.strictEqual(identidades, 1);
+
+        // Ambas pestañas leen identidad-1 y reciben IdentidadCaducada a la vez.
+        const a = otra("2a1b0c9d-8e7f-4a6b-9c5d-4e3f2a1b0c9d");
+        const b = otra("3c2b1a0d-9e8f-4b7a-8d6c-5f4e3d2c1b0a");
+        const fibraA = yield* Effect.forkChild(pestanaA.compartir(a));
+        const fibraB = yield* Effect.forkChild(pestanaB.compartir(b));
+        yield* Deferred.await(primeraLlegada);
+        yield* Deferred.await(segundaLlegada);
+        yield* Deferred.succeed(soltarCaducada, undefined);
+        yield* Fiber.join(fibraA);
+        yield* Fiber.join(fibraB);
+
+        assert.strictEqual(identidades, 2);
+        assert.deepStrictEqual(
+          enviadas.filter((e) => e.id !== CORRECCION.id).map((e) => e.identidad),
+          ["identidad-2.firma", "identidad-2.firma"],
+        );
+      }),
+  );
+
+  it.effect(
+    "con Web Locks disponible, serializa el alta mediante LockManager y suelta el bloqueo al terminar",
+    () =>
+      Effect.gen(function* () {
+        const fabrica = new IDBFactory();
+        const esperandoAlta = yield* Deferred.make<void>();
+        const soltarAlta = yield* Deferred.make<void>();
+        let activos = 0;
+        let maximoActivos = 0;
+        let solicitudes = 0;
+        let cola: Promise<void> = Promise.resolve();
+
+        const bloqueos: BloqueoEntrePestanas = {
+          request: <T>(_nombre: string, _opciones: LockOptions, callback: () => Promise<T>) => {
+            solicitudes += 1;
+            const anterior = cola;
+            let liberar!: () => void;
+            cola = new Promise<void>((resolver) => {
+              liberar = resolver;
+            });
+            return anterior.then(async () => {
+              activos += 1;
+              maximoActivos = Math.max(maximoActivos, activos);
+              try {
+                return await callback();
+              } finally {
+                activos -= 1;
+                liberar();
+              }
+            });
+          },
+        };
+
+        let identidades = 0;
+        const remoto: BuzonRemoto = {
+          pedirIdentidad: Effect.gen(function* () {
+            identidades += 1;
+            const numero = identidades;
+            yield* Deferred.succeed(esperandoAlta, undefined);
+            yield* Deferred.await(soltarAlta);
+            return `identidad-${numero}.firma`;
+          }),
+          enviar: () => Effect.succeed({ nueva: true }),
+        };
+
+        const capaA = sincronizacionCon(Effect.succeed(remoto)).pipe(
+          Layer.provide(almacenEnIndexedDb(fabrica, bloqueos)),
+        );
+        const capaB = sincronizacionCon(Effect.succeed(remoto)).pipe(
+          Layer.provide(almacenEnIndexedDb(fabrica, bloqueos)),
+        );
+        const pestanaA = yield* Effect.service(Sincronizacion).pipe(Effect.provide(capaA));
+        const pestanaB = yield* Effect.service(Sincronizacion).pipe(Effect.provide(capaB));
+
+        const fibraA = yield* Effect.forkChild(pestanaA.compartir(CORRECCION));
+        yield* Deferred.await(esperandoAlta);
+        const fibraB = yield* Effect.forkChild(
+          pestanaB.compartir(otra("2a1b0c9d-8e7f-4a6b-9c5d-4e3f2a1b0c9d")),
+        );
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(soltarAlta, undefined);
+        yield* Fiber.join(fibraA);
+        yield* Fiber.join(fibraB);
+
+        assert.strictEqual(solicitudes, 2);
+        assert.strictEqual(maximoActivos, 1);
+        assert.strictEqual(activos, 0);
+        assert.strictEqual(identidades, 1);
+      }),
+  );
 });
